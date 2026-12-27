@@ -22,7 +22,7 @@ function readBrandTitle(dataRoot) {
       // ignore
     }
   }
-  return 'Nova Studio';
+  return 'Nasven Studio';
 }
 
 async function startEmbeddedBackend() {

@@ -1,11 +1,11 @@
 {
-  "name": "my-agent-studio",
+  "name": "nasven-studio",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
-  "description": "Self-hosted, white-label AI coding agent desktop studio (Windows/macOS/Linux) with Plugins, Skills, Rules, Hooks, MCP Servers, Subagents, and Artifacts.",
-  "author": "Custom Agent Studio",
+  "description": "Nasven Studio — Self-hosted, white-label AI coding agent desktop studio (Windows/macOS/Linux) with Plugins, Skills, Rules, Hooks, MCP Servers, Subagents, and Artifacts.",
+  "author": "NavaSanganakah Multiventures",
   "scripts": {
     "dev": "node server/index.js",
     "dev:ui": "vite",
@@ -33,8 +33,8 @@
     "vite": "^6.1.0"
   },
   "build": {
-    "appId": "com.custom.agentstudio",
-    "productName": "Nova Studio",
+    "appId": "com.navasanganakah.nasvenstudio",
+    "productName": "Nasven Studio",
     "directories": {
       "output": "release",
       "buildResources": "build"

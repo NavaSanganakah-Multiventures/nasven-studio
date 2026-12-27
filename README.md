@@ -1,4 +1,4 @@
-# Custom AI Agent Studio (White-Label · Windows Desktop & Web)
+# Nasven Studio (by NavaSanganakah Multiventures)
 
 A self-hosted, fully rebrandable AI coding agent workspace inspired by modular agent platforms — built with **Node.js, Express, Electron, React, Vite, and Vanilla CSS**.
 
@@ -8,7 +8,7 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ## Features
 
-- **White-Label Branding (`config/brand.json` & live UI editor)**: Rename the app, change logo monogram, tagline, accent color, dark/light theme, custom config folder name (e.g. `.mybrand`), and agent persona live.
+- **White-Label Branding (`config/brand.json` & live UI editor)**: Rename the app, change logo monogram, tagline, accent color, dark/light theme, custom config folder name (default `.nasven`), and agent persona live.
 - **Modular Plugin System (`plugin.json`)**: Bundle skills, rules, hooks, and MCP server configs together; toggle or create plugins directly from the UI.
 - **Progressive Skills (`SKILL.md`)**: Only names & descriptions load into context until the agent calls `lookup_skill`.
 - **Rules & Lifecycle Hooks (`AGENTS.md`, `rules/*.md`, `hooks.json`)**: Always-on & model-decision rules, plus cross-platform Node/shell lifecycle hooks (`on_user_message`, `pre_tool_use`, `post_tool_use`) with live event log.
@@ -22,18 +22,18 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 ## Run on Windows (Local PC)
 
 ### Option 1 — Download Ready `.exe` Installer (Recommended)
-Once pushed to GitHub, the **Build Desktop App (Windows)** GitHub Actions workflow automatically builds both:
-- `Nova Studio-1.0.0-x64-nsis.exe` (Windows Installer)
-- `Nova Studio-1.0.0-x64-portable.exe` (No-install Portable App)
+The **Build Desktop App (Windows)** GitHub Actions workflow automatically builds both:
+- `Nasven Studio-1.0.0-x64-nsis.exe` (Windows Installer)
+- `Nasven Studio-1.0.0-x64-portable.exe` (No-install Portable App)
 
-Download from **Actions → latest workflow run → Artifacts → `windows-desktop-app`** (or push a tag like `v1.0.0` to auto-publish under **GitHub Releases**!).
+Download from **[Releases](https://github.com/NavaSanganakah-Multiventures/nasven-studio/releases)** or **Actions → latest workflow run → Artifacts → `windows-desktop-app`**.
 
 ### Option 2 — One-Click Run from Source (Windows)
 1. Install **Node.js 22 LTS** from https://nodejs.org/
 2. Clone this repo:
    ```cmd
-   git clone <YOUR_REPO_URL>
-   cd my-agent-studio
+   git clone https://github.com/NavaSanganakah-Multiventures/nasven-studio.git
+   cd nasven-studio
    ```
 3. Double-click **`start-windows.bat`** (automatically runs `npm install`, builds the UI, and opens the Desktop App!).
 

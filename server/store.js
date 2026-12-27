@@ -83,19 +83,19 @@ if (path.resolve(USER_DATA_ROOT) !== path.resolve(ROOT_DIR)) {
 }
 
 export const DEFAULT_BRAND = {
-  appName: 'Nova Studio',
-  shortName: 'Nova',
+  appName: 'Nasven Studio',
+  shortName: 'Nasven',
   tagline: 'Your Own Modular AI Agent Workspace',
   logoMark: 'N',
   accentColor: '#2ea08f',
   theme: 'dark',
-  configDirName: '.myagent',
+  configDirName: '.nasven',
   assistantPersona:
     "You are {appName}, a capable, careful, and helpful AI coding agent working inside the user's workspace. Use available tools to inspect files, make precise edits, run commands, load skills on demand, delegate subtasks to subagents, and create artifacts when helpful.",
   welcomeHeadline: 'What would you like to build today?',
   welcomeSubtitle:
-    'Modular plugins, progressive skills, lifecycle hooks, MCP servers, and live artifacts — 100% under your own brand.',
-  footerText: 'Powered by your own customizable agent engine',
+    'Modular plugins, progressive skills, lifecycle hooks, MCP servers, and live artifacts — built by NavaSanganakah Multiventures.',
+  footerText: 'NavaSanganakah Multiventures',
 };
 
 export const DEFAULT_SETTINGS = {

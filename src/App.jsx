@@ -24,13 +24,13 @@ import SettingsBrandView from './components/SettingsBrandView.jsx';
 
 export default function App() {
   const [brand, setBrand] = useState({
-    appName: 'Nova Studio',
-    shortName: 'Nova',
+    appName: 'Nasven Studio',
+    shortName: 'Nasven',
     tagline: 'Your Own Modular AI Agent Workspace',
     logoMark: 'N',
     accentColor: '#2ea08f',
     theme: 'dark',
-    configDirName: '.myagent',
+    configDirName: '.nasven',
     welcomeHeadline: 'What would you like to build today?',
     welcomeSubtitle: 'Modular plugins, progressive skills, lifecycle hooks, MCP servers, and live artifacts.',
   });
