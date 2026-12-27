@@ -356,6 +356,16 @@ export function toggleSkill(name, enabled) {
   return saveSettings({ disabledSkills: Array.from(set) });
 }
 
+function isInsideAllowedRoot(targetPath, allowedRoots) {
+  const resolved = path.resolve(String(targetPath || ''));
+  const cmpTarget = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  return allowedRoots.some((root) => {
+    const absRoot = path.resolve(root);
+    const cmpRoot = process.platform === 'win32' ? absRoot.toLowerCase() : absRoot;
+    return cmpTarget === cmpRoot || cmpTarget.startsWith(cmpRoot + path.sep);
+  });
+}
+
 export function createSkill({ name, description, instructions, scope = 'builtin' }) {
   const safe = String(name || '')
     .trim()
@@ -365,7 +375,7 @@ export function createSkill({ name, description, instructions, scope = 'builtin'
   const brand = getBrand();
   const baseDir =
     scope === 'workspace'
-      ? path.join(resolveWorkspaceDir(), brand.configDirName || '.myagent', 'skills', safe)
+      ? path.join(resolveWorkspaceDir(), brand.configDirName || '.nasven', 'skills', safe)
       : path.join(EXTENSIONS_DIR, 'skills', safe);
   fs.mkdirSync(baseDir, { recursive: true });
   const content = `---\nname: ${safe}\ndescription: ${description || 'Custom skill workflow'}\n---\n\n${instructions || '# Instructions\n\nDescribe the steps for this skill.'}\n`;
@@ -376,21 +386,24 @@ export function createSkill({ name, description, instructions, scope = 'builtin'
 
 export function updateSkillFile(skillPath, rawContent) {
   const allowedRoots = [EXTENSIONS_DIR, resolveWorkspaceDir()];
-  const resolved = path.resolve(skillPath);
-  if (!allowedRoots.some((r) => resolved.startsWith(path.resolve(r)))) {
+  if (!isInsideAllowedRoot(skillPath, allowedRoots)) {
     throw new Error('Cannot write skill outside workspace or extensions directory');
   }
+  const resolved = path.resolve(skillPath);
   fs.writeFileSync(resolved, rawContent, 'utf8');
   return { path: resolved };
 }
 
 export function deleteSkillFile(skillPath) {
   const allowedRoots = [EXTENSIONS_DIR, resolveWorkspaceDir()];
-  const resolved = path.resolve(skillPath);
-  if (!allowedRoots.some((r) => resolved.startsWith(path.resolve(r)))) {
+  if (!isInsideAllowedRoot(skillPath, allowedRoots)) {
     throw new Error('Cannot delete skill outside workspace or extensions directory');
   }
+  const resolved = path.resolve(skillPath);
   const skillDir = path.dirname(resolved);
+  if (!isInsideAllowedRoot(skillDir, allowedRoots)) {
+    throw new Error('Cannot delete skill directory outside allowed roots');
+  }
   fs.rmSync(skillDir, { recursive: true, force: true });
   return { deleted: true };
 }
@@ -429,11 +442,10 @@ export function deletePlugin(name) {
   const discovered = discoverAll().plugins.find((p) => p.name === name);
   if (!discovered) throw new Error('Plugin not found');
   const allowedRoots = [EXTENSIONS_DIR, resolveWorkspaceDir()];
-  const resolved = path.resolve(discovered.path);
-  if (!allowedRoots.some((r) => resolved.startsWith(path.resolve(r)))) {
+  if (!isInsideAllowedRoot(discovered.path, allowedRoots)) {
     throw new Error('Cannot delete plugin outside allowed directories');
   }
-  fs.rmSync(resolved, { recursive: true, force: true });
+  fs.rmSync(path.resolve(discovered.path), { recursive: true, force: true });
   return { deleted: true };
 }
 
@@ -446,7 +458,7 @@ export function saveRule({ name, trigger = 'always_on', description = '', body =
   const brand = getBrand();
   const dir =
     scope === 'workspace'
-      ? path.join(resolveWorkspaceDir(), brand.configDirName || '.myagent', 'rules')
+      ? path.join(resolveWorkspaceDir(), brand.configDirName || '.nasven', 'rules')
       : path.join(EXTENSIONS_DIR, 'rules');
   fs.mkdirSync(dir, { recursive: true });
   const content = `---\nname: ${safe}\ntrigger: ${trigger}\ndescription: ${description}\n---\n\n${body}\n`;
@@ -457,13 +469,14 @@ export function saveRule({ name, trigger = 'always_on', description = '', body =
 
 export function deleteRule(filePath) {
   const allowedRoots = [EXTENSIONS_DIR, resolveWorkspaceDir()];
-  const resolved = path.resolve(filePath);
-  if (!allowedRoots.some((r) => resolved.startsWith(path.resolve(r)))) {
+  if (!isInsideAllowedRoot(filePath, allowedRoots)) {
     throw new Error('Cannot delete rule outside allowed directories');
   }
-  fs.unlinkSync(resolved);
+  fs.unlinkSync(path.resolve(filePath));
   return { deleted: true };
 }
+
+export { isInsideAllowedRoot };
 
 export function getEditableHooksConfig() {
   const hooksPath = path.join(EXTENSIONS_DIR, 'hooks.json');

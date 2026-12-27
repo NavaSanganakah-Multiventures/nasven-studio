@@ -35,6 +35,12 @@ function toJsonSchemaProps(schema) {
   return schema;
 }
 
+function combineSignal(userSignal, timeoutMs = 120000) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!userSignal) return timeout;
+  return typeof AbortSignal.any === 'function' ? AbortSignal.any([userSignal, timeout]) : userSignal;
+}
+
 /* -------------------- GOOGLE GEMINI -------------------- */
 async function callGemini({ settings, systemPrompt, messages, tools, signal }) {
   const apiKey = resolveProviderApiKey(settings, 'gemini');
@@ -88,7 +94,7 @@ async function callGemini({ settings, systemPrompt, messages, tools, signal }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal,
+    signal: combineSignal(signal),
   });
 
   if (!res.ok) {
@@ -184,7 +190,7 @@ async function callOpenAI({ settings, systemPrompt, messages, tools, signal, pro
     method: 'POST',
     headers,
     body: JSON.stringify(body),
-    signal,
+    signal: combineSignal(signal),
   });
 
   if (!res.ok) {
@@ -264,7 +270,7 @@ async function callAnthropic({ settings, systemPrompt, messages, tools, signal }
         input_schema: toJsonSchemaProps(t.parameters),
       })),
     }),
-    signal,
+    signal: combineSignal(signal),
   });
 
   if (!res.ok) {
@@ -318,7 +324,7 @@ async function callOllama({ settings, systemPrompt, messages, tools, signal }) {
         },
       })),
     }),
-    signal,
+    signal: combineSignal(signal),
   });
 
   if (!res.ok) {
@@ -352,6 +358,35 @@ function callDemoAgent({ messages }) {
 
   const discovered = discoverAll();
   const mcpTools = getAllConnectedMcpTools();
+
+  // Case 0: Explicit @skill-name invocation (progressive disclosure!)
+  const mentionMatch = userText.match(/@([a-z0-9_-]+)/i);
+  if (mentionMatch) {
+    const targetSkill = discovered.skills.find(
+      (s) => s.enabled && s.name.toLowerCase() === mentionMatch[1].toLowerCase()
+    );
+    if (targetSkill) {
+      if (step === 0) {
+        return {
+          thinking: `User explicitly invoked skill "@${targetSkill.name}". Calling lookup_skill to load its full SKILL.md instructions.`,
+          text: '',
+          toolCalls: [
+            {
+              id: `demo_mention_${Date.now()}`,
+              name: 'lookup_skill',
+              args: { skill_name: targetSkill.name },
+            },
+          ],
+        };
+      }
+      const loaded = JSON.parse(toolsAfter[0]?.content || '{}');
+      return {
+        thinking: `Loaded SKILL.md for ${targetSkill.name}.`,
+        text: `### Activated Skill: \`${targetSkill.name}\`${targetSkill.plugin ? ` _(plugin: ${targetSkill.plugin})_` : ''}\n\n${loaded.instructions || targetSkill.body}\n\n> Ready to follow this workflow! Ask me to run this against any file in your workspace.`,
+        toolCalls: [],
+      };
+    }
+  }
 
   // Case 1: Subagent delegation demo
   if (/\b(subagent|delegate|research|review|audit)\b/i.test(lower)) {

@@ -560,6 +560,10 @@ export default function App() {
           <SkillsView
             customizations={customizations}
             onRefresh={refreshCustomizations}
+            onRunSkill={(skillName) => {
+              setPage('workspace');
+              handleSend(`@${skillName}`);
+            }}
             onToast={showToast}
           />
         ) : page === 'rules' ? (

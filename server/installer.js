@@ -84,23 +84,32 @@ function inspectExtensionDir(rootDir) {
 
 function copyDirClean(src, dest) {
   fs.mkdirSync(dest, { recursive: true });
+  const absRoot = path.resolve(src);
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
     if (ent.name === '.git' || ent.name === 'node_modules') continue;
+    // Skip symlinks to prevent zip-slip or arbitrary host file inclusion
+    if (ent.isSymbolicLink()) continue;
     const s = path.join(src, ent.name);
+    const absS = path.resolve(s);
+    if (!absS.startsWith(absRoot + path.sep) && absS !== absRoot) continue;
     const d = path.join(dest, ent.name);
     if (ent.isDirectory()) copyDirClean(s, d);
-    else fs.copyFileSync(s, d);
+    else if (ent.isFile()) fs.copyFileSync(s, d);
   }
 }
 
 function materializeExtensionIntoPlugins(srcRoot, preferredName) {
   const info = inspectExtensionDir(srcRoot);
   const name = sanitizeSlug(info.manifest?.name || preferredName || path.basename(srcRoot));
+  const securitySummary = {
+    hasExecutableHooks: Boolean(info.hasHooks),
+    hasMcpCommands: Boolean(info.hasMcp || info.manifest?.mcpServers),
+  };
 
   if (info.kind === 'skill') {
     const dest = path.join(EXTENSIONS_DIR, 'skills', name);
     copyDirClean(srcRoot, dest);
-    return { installedType: 'skill', name, path: dest, info };
+    return { installedType: 'skill', name, path: dest, info, securitySummary };
   }
 
   const dest = path.join(EXTENSIONS_DIR, 'plugins', name);
@@ -147,7 +156,7 @@ function materializeExtensionIntoPlugins(srcRoot, preferredName) {
     );
   }
 
-  return { installedType: 'plugin', name, path: dest, info };
+  return { installedType: 'plugin', name, path: dest, info, securitySummary };
 }
 
 /**

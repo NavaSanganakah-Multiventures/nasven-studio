@@ -139,6 +139,7 @@ export default function ChatView({
 }) {
   const [input, setInput] = useState('');
   const [showSlash, setShowSlash] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState(null);
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -156,12 +157,14 @@ export default function ChatView({
       onSlashNavigate(trimmed.split(' ')[0]);
       setInput('');
       setShowSlash(false);
+      setMentionQuery(null);
       return;
     }
     if (isRunning) return;
     onSend(trimmed);
     setInput('');
     setShowSlash(false);
+    setMentionQuery(null);
   };
 
   const handleKeyDown = (e) => {
@@ -170,6 +173,7 @@ export default function ChatView({
       handleSubmit();
     } else if (e.key === 'Escape') {
       setShowSlash(false);
+      setMentionQuery(null);
     }
   };
 
@@ -177,11 +181,25 @@ export default function ChatView({
     const val = e.target.value;
     setInput(val);
     setShowSlash(val.startsWith('/') && !val.includes(' '));
+    const m = val.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
+    setMentionQuery(m ? m[1].toLowerCase() : null);
+  };
+
+  const insertSkillMention = (skillName) => {
+    setInput((prev) => prev.replace(/@[a-z0-9_-]*$/i, `@${skillName} `));
+    setMentionQuery(null);
+    inputRef.current?.focus();
   };
 
   const filteredSlash = SLASH_COMMANDS.filter((c) =>
     c.cmd.startsWith(input.trim().toLowerCase() || '/')
   );
+  const matchingSkills =
+    mentionQuery === null
+      ? []
+      : skills.filter(
+          (s) => s.enabled && s.name.toLowerCase().includes(mentionQuery)
+        );
 
   const starterPrompts = [
     {
@@ -299,12 +317,28 @@ export default function ChatView({
             </div>
           )}
 
+          {mentionQuery !== null && matchingSkills.length > 0 && (
+            <div className="slash-menu">
+              {matchingSkills.map((sk) => (
+                <button
+                  key={sk.name}
+                  type="button"
+                  className="slash-item"
+                  onClick={() => insertSkillMention(sk.name)}
+                >
+                  <code>@{sk.name}</code>
+                  <span>{sk.description}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <form className="composer-box" onSubmit={handleSubmit}>
             <textarea
               ref={inputRef}
               id="chat-composer-input"
               className="composer-input"
-              placeholder={`Message ${brand.appName}... (Type / for commands, /undo to revert edits)`}
+              placeholder={`Message ${brand.appName}... (/ commands, @ skills, /undo to revert)`}
               value={input}
               onChange={handleChange}
               onKeyDown={handleKeyDown}

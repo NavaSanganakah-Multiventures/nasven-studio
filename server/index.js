@@ -69,7 +69,23 @@ import { getWorkspaceGitDiff, listWorkspaceFiles, runShellInWorkspace } from './
 const app = express();
 const PORT = Number(process.env.PORT || 4100);
 
-app.use(cors());
+// Restrict CORS strictly to local loopback origins to prevent drive-by CSRF from external websites
+const ALLOWED_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i;
+app.use(
+  cors({
+    origin(origin, cb) {
+      if (!origin || ALLOWED_ORIGIN_RE.test(origin)) return cb(null, true);
+      return cb(new Error('Blocked cross-origin request from untrusted origin'));
+    },
+    credentials: false,
+  })
+);
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
 app.use(express.json({ limit: '4mb' }));
 
 // Health
@@ -443,6 +459,16 @@ app.post('/api/conversations/:id/undo', (req, res) => {
   }
 });
 
+/* ---------------- API 404 & ERROR HANDLER ---------------- */
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found' });
+});
+
+app.use((err, _req, res, _next) => {
+  const status = err.message?.includes('untrusted origin') ? 403 : 500;
+  res.status(status).json({ error: err.message || 'Internal server error' });
+});
+
 /* ---------------- STATIC FRONTEND ---------------- */
 const distDir = path.join(ROOT_DIR, 'dist');
 if (fs.existsSync(distDir)) {
@@ -479,8 +505,17 @@ export function stopAllServices() {
 // Start automatically only when invoked directly via `node server/index.js`
 import { pathToFileURL } from 'node:url';
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  startServer({ port: PORT, host: process.env.HOST || '0.0.0.0' }).catch((err) => {
-    console.error('Failed to start server:', err);
-    process.exit(1);
-  });
+  startServer({ port: PORT, host: process.env.HOST || '127.0.0.1' })
+    .then(({ server }) => {
+      const shutdown = () => {
+        stopAllServices();
+        server.close(() => process.exit(0));
+      };
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
+    })
+    .catch((err) => {
+      console.error('Failed to start server:', err);
+      process.exit(1);
+    });
 }

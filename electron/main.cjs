@@ -160,24 +160,36 @@ ipcMain.handle('desktop:get-info', () => ({
   dataDir: process.env.AGENT_STUDIO_DATA_DIR || app.getPath('userData'),
 }));
 
-app.whenReady().then(async () => {
-  try {
-    const url = await startEmbeddedBackend();
-    const appName = readBrandTitle(process.env.AGENT_STUDIO_DATA_DIR || app.getPath('userData'));
-    app.setName(appName);
-    buildAppMenu(appName);
-    createWindow(url, appName);
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
 
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0 && serverHandle?.url) {
-        createWindow(serverHandle.url, appName);
-      }
-    });
-  } catch (err) {
-    dialog.showErrorBox('Startup Error', `Failed to start local agent backend:\n\n${err.message}`);
-    app.quit();
-  }
-});
+  app.whenReady().then(async () => {
+    try {
+      const url = await startEmbeddedBackend();
+      const appName = readBrandTitle(process.env.AGENT_STUDIO_DATA_DIR || app.getPath('userData'));
+      app.setName(appName);
+      buildAppMenu(appName);
+      createWindow(url, appName);
+
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0 && serverHandle?.url) {
+          createWindow(serverHandle.url, appName);
+        }
+      });
+    } catch (err) {
+      dialog.showErrorBox('Startup Error', `Failed to start local agent backend:\n\n${err.message}`);
+      app.quit();
+    }
+  });
+}
 
 app.on('before-quit', () => {
   try {

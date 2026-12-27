@@ -129,6 +129,8 @@ export async function runExternalAgentTurn({
   prompt,
   cwd,
   mode = 'auto',
+  readOnlyMode = false,
+  permissionMode = 'ask',
   onText,
   onToolEvent,
   onThought,
@@ -156,6 +158,8 @@ export async function runExternalAgentTurn({
       cwd: workDir,
       prompt,
       isWin,
+      readOnlyMode,
+      permissionMode,
       onText,
       onToolEvent,
       onThought,
@@ -175,7 +179,20 @@ export async function runExternalAgentTurn({
   });
 }
 
-function runViaAcp({ convId, command, args, cwd, prompt, isWin, onText, onToolEvent, onThought, signal }) {
+function runViaAcp({
+  convId,
+  command,
+  args,
+  cwd,
+  prompt,
+  isWin,
+  readOnlyMode,
+  permissionMode,
+  onText,
+  onToolEvent,
+  onThought,
+  signal,
+}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
@@ -283,16 +300,19 @@ function runViaAcp({ convId, command, args, cwd, prompt, isWin, onText, onToolEv
             onToolEvent?.(upd);
           }
         }
-        // Auto-reject unsafe permission prompts unless implemented interactively
+        // Enforce read-only and permissionMode on ACP permission requests
         if (msg.id !== undefined && msg.method === 'session/request_permission') {
-          const allowOpt = (msg.params?.options || []).find((o) => o.kind?.includes('allow'));
+          const opts = msg.params?.options || [];
+          const rejectOpt = opts.find((o) => String(o.kind || '').includes('reject'));
+          const allowOpt = opts.find((o) => String(o.kind || '').includes('allow'));
+          const chosen = !readOnlyMode && permissionMode === 'auto' ? allowOpt : rejectOpt || null;
           child.stdin.write(
             JSON.stringify({
               jsonrpc: '2.0',
               id: msg.id,
               result: {
-                outcome: allowOpt
-                  ? { outcome: 'selected', optionId: allowOpt.optionId }
+                outcome: chosen
+                  ? { outcome: 'selected', optionId: chosen.optionId }
                   : { outcome: 'cancelled' },
               },
             }) + '\n'

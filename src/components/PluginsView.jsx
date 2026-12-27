@@ -265,8 +265,13 @@ export default function PluginsView({ customizations, onRefresh, onToast }) {
                   <ScrollText size={11} /> {p.rules.length} rules
                 </span>
                 {p.hooksCount > 0 && (
-                  <span className="pill">
+                  <span className="pill warning" title="Runs local hook commands during agent lifecycle">
                     <Webhook size={11} /> {p.hooksCount} hooks
+                  </span>
+                )}
+                {p.mcpServers?.length > 0 && (
+                  <span className="pill warning" title="Bundles MCP tool server commands">
+                    MCP: {p.mcpServers.length}
                   </span>
                 )}
                 <span className="pill" style={{ marginLeft: 'auto' }}>

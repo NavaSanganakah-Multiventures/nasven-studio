@@ -194,6 +194,8 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
         agentId: activeAgent,
         prompt: promptWithMode,
         cwd: resolveWorkspaceDir(),
+        readOnlyMode: Boolean(mode.readOnly),
+        permissionMode: settings.permissionMode || 'ask',
         onText: (chunk) => {
           assistantMsg.content += chunk;
           sendEvent('assistant_delta', { messageId: assistantMsg.id, delta: chunk });
@@ -247,7 +249,11 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
   }
 
   // Built-in Nasven Agent Loop
-  const systemPrompt = buildSystemPrompt();
+  const mentionMatches = Array.from(userMessage.matchAll(/@([a-z0-9_-]+)/gi)).map((m) => m[1].toLowerCase());
+  const basePrompt = buildSystemPrompt();
+  const systemPrompt = mentionMatches.length
+    ? `${basePrompt}\n\n## User-Requested Skills This Turn\nThe user explicitly tagged: ${mentionMatches.map((m) => `\`${m}\``).join(', ')}. Call \`lookup_skill\` for any matching skill before responding.`
+    : basePrompt;
   const tools = getAllAvailableTools({
     includeSubagents: settings.enableSubagents !== false,
     readOnlyMode: Boolean(mode.readOnly),

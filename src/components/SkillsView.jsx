@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { BookOpen, Plus, Save, Trash2 } from 'lucide-react';
+import { BookOpen, Play, Plus, Save, Trash2 } from 'lucide-react';
 import { apiJson } from '../lib/api.js';
 
-export default function SkillsView({ customizations, onRefresh, onToast }) {
+export default function SkillsView({ customizations, onRefresh, onRunSkill, onToast }) {
   const skills = customizations?.skills || [];
   const [selected, setSelected] = useState(null);
   const [editorText, setEditorText] = useState('');
@@ -151,9 +151,20 @@ export default function SkillsView({ customizations, onRefresh, onToast }) {
                 <span className="pill">{sk.source}</span>
               </div>
               <div className="row-gap" style={{ justifyContent: 'space-between', marginTop: 4 }}>
-                <button type="button" className="btn-secondary" onClick={() => openSkill(sk)}>
-                  Edit SKILL.md
-                </button>
+                <div className="row-gap" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn-primary auto"
+                    style={{ padding: '5px 10px', fontSize: 12 }}
+                    disabled={!sk.enabled}
+                    onClick={() => onRunSkill?.(sk.name)}
+                  >
+                    <Play size={11} /> Run
+                  </button>
+                  <button type="button" className="btn-secondary" onClick={() => openSkill(sk)}>
+                    Edit SKILL.md
+                  </button>
+                </div>
                 <button type="button" className="btn-danger" onClick={() => handleDelete(sk)}>
                   <Trash2 size={12} />
                 </button>

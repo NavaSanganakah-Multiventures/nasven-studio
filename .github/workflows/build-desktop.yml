@@ -35,6 +35,9 @@ jobs:
           node --check extensions/hooks/log-audit.mjs
           node --check extensions/mcp/system-info-mcp.mjs
 
+      - name: Run automated test suite
+        run: npm test
+
       - name: Build Windows Desktop Installer & Portable EXE
         run: npm run dist:win -- --publish never
         env:
