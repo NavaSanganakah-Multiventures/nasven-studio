@@ -1,0 +1,331 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Bot,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Cpu,
+  FolderSearch,
+  Layers,
+  Loader2,
+  Puzzle,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Square,
+  X,
+} from 'lucide-react';
+import { renderSafeMarkdown } from '../lib/markdown.js';
+
+const SLASH_COMMANDS = [
+  { cmd: '/new', desc: 'Start a fresh conversation' },
+  { cmd: '/plugins', desc: 'Open Plugins manager' },
+  { cmd: '/skills', desc: 'Open Skills (SKILL.md) manager' },
+  { cmd: '/rules', desc: 'Open Rules & Hooks manager' },
+  { cmd: '/mcp', desc: 'Open MCP Servers manager' },
+  { cmd: '/brand', desc: 'Rename & rebrand your agent studio' },
+];
+
+function ToolCallCard({ tc, onApprove }) {
+  const [open, setOpen] = useState(tc.status === 'awaiting_approval' || tc.status === 'error');
+
+  useEffect(() => {
+    if (tc.status === 'awaiting_approval') setOpen(true);
+  }, [tc.status]);
+
+  const statusIcon =
+    tc.status === 'running' ? (
+      <Loader2 size={13} className="spin" />
+    ) : tc.status === 'done' ? (
+      <CheckCircle2 size={13} color="var(--success)" />
+    ) : tc.status === 'awaiting_approval' ? (
+      <ShieldAlert size={13} color="var(--warning)" />
+    ) : (
+      <AlertCircle size={13} color="var(--danger)" />
+    );
+
+  return (
+    <div className="collapse-card">
+      <button className="collapse-head" type="button" onClick={() => setOpen((v) => !v)}>
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        {statusIcon}
+        <span className="collapse-title">{tc.name}</span>
+        <span className="collapse-meta">
+          {tc.status === 'awaiting_approval'
+            ? 'Needs approval'
+            : tc.durationMs !== undefined
+              ? `${tc.durationMs}ms`
+              : tc.status}
+        </span>
+      </button>
+
+      {tc.status === 'awaiting_approval' && tc.approvalId && (
+        <div className="approval-bar">
+          <span>
+            Allow <strong>{tc.name}</strong> to run in your workspace?
+          </span>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => onApprove(tc.approvalId, false)}
+          >
+            <X size={13} /> Reject
+          </button>
+          <button
+            type="button"
+            className="btn-primary auto"
+            onClick={() => onApprove(tc.approvalId, true)}
+          >
+            <Check size={13} /> Approve
+          </button>
+        </div>
+      )}
+
+      {open && (
+        <div className="collapse-body">
+          <div style={{ marginBottom: 8, color: 'var(--text-muted)' }}>
+            Args:
+          </div>
+          <div>{JSON.stringify(tc.args || {}, null, 2)}</div>
+          {tc.result !== undefined && (
+            <>
+              <div style={{ margin: '10px 0 6px', color: 'var(--text-muted)' }}>
+                Result:
+              </div>
+              <div>
+                {typeof tc.result === 'string'
+                  ? tc.result
+                  : JSON.stringify(tc.result, null, 2)}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ThinkingBlock({ thinking }) {
+  const [open, setOpen] = useState(false);
+  if (!thinking) return null;
+  return (
+    <div className="collapse-card">
+      <button className="collapse-head" type="button" onClick={() => setOpen((v) => !v)}>
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <Sparkles size={13} color="var(--accent)" />
+        <span style={{ fontSize: 12 }}>Reasoning</span>
+      </button>
+      {open && <div className="collapse-body thinking-body">{thinking}</div>}
+    </div>
+  );
+}
+
+export default function ChatView({
+  brand,
+  settings,
+  conversation,
+  isRunning,
+  onSend,
+  onStop,
+  onApprove,
+  onSlashNavigate,
+  skills,
+}) {
+  const [input, setInput] = useState('');
+  const [showSlash, setShowSlash] = useState(false);
+  const bottomRef = useRef(null);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [conversation?.messages?.length, isRunning]);
+
+  const messages = conversation?.messages || [];
+
+  const handleSubmit = (e) => {
+    e?.preventDefault();
+    const trimmed = input.trim();
+    if (!trimmed) return;
+    if (trimmed.startsWith('/') && SLASH_COMMANDS.some((c) => c.cmd === trimmed.split(' ')[0])) {
+      onSlashNavigate(trimmed.split(' ')[0]);
+      setInput('');
+      setShowSlash(false);
+      return;
+    }
+    if (isRunning) return;
+    onSend(trimmed);
+    setInput('');
+    setShowSlash(false);
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit();
+    } else if (e.key === 'Escape') {
+      setShowSlash(false);
+    }
+  };
+
+  const handleChange = (e) => {
+    const val = e.target.value;
+    setInput(val);
+    setShowSlash(val.startsWith('/') && !val.includes(' '));
+  };
+
+  const filteredSlash = SLASH_COMMANDS.filter((c) =>
+    c.cmd.startsWith(input.trim().toLowerCase() || '/')
+  );
+
+  const starterPrompts = [
+    {
+      icon: <FolderSearch size={14} color="var(--accent)" />,
+      title: 'List workspace files',
+      sub: 'Scan active workspace with live task steps',
+    },
+    {
+      icon: <Puzzle size={14} color="var(--accent)" />,
+      title: 'Show plugins, skills, and MCP',
+      sub: 'See progressive SKILL.md disclosure in action',
+    },
+    {
+      icon: <Layers size={14} color="var(--accent)" />,
+      title: 'Create an HTML preview artifact',
+      sub: 'Render live HTML inside the right Artifacts panel',
+    },
+    {
+      icon: <Cpu size={14} color="var(--accent)" />,
+      title: 'Spawn a subagent to audit workspace',
+      sub: 'Delegate a focused subtask to a specialist agent',
+    },
+  ];
+
+  return (
+    <div className="chat-column">
+      <div className="chat-stream">
+        <div className="chat-inner">
+          {messages.length === 0 ? (
+            <div className="welcome-state">
+              <div className="welcome-mark">{brand.logoMark || 'N'}</div>
+              <h1>{brand.welcomeHeadline}</h1>
+              <p>{brand.welcomeSubtitle}</p>
+              <div className="prompt-grid">
+                {starterPrompts.map((p) => (
+                  <button
+                    key={p.title}
+                    type="button"
+                    className="prompt-card"
+                    onClick={() => onSend(p.title)}
+                  >
+                    <strong>
+                      {p.icon} {p.title}
+                    </strong>
+                    <span>{p.sub}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((m) =>
+              m.role === 'user' ? (
+                <div key={m.id} className="msg-user">
+                  {m.content}
+                </div>
+              ) : (
+                <div key={m.id} className="msg-assistant">
+                  <div className="msg-header">
+                    <span className="msg-avatar">{brand.logoMark || 'N'}</span>
+                    <strong style={{ color: 'var(--text-primary)' }}>{brand.shortName || brand.appName}</strong>
+                    {m.model && <span className="mono">{m.model}</span>}
+                  </div>
+                  <ThinkingBlock thinking={m.thinking} />
+                  {(m.toolCalls || []).map((tc) => (
+                    <ToolCallCard key={tc.id} tc={tc} onApprove={onApprove} />
+                  ))}
+                  {m.content && (
+                    <div
+                      className="prose"
+                      dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(m.content) }}
+                    />
+                  )}
+                </div>
+              )
+            )
+          )}
+
+          {isRunning && (
+            <div className="msg-header" style={{ padding: '4px 0' }}>
+              <Loader2 size={14} className="spin" color="var(--accent)" />
+              <span>{brand.shortName || brand.appName} is working...</span>
+            </div>
+          )}
+          <div ref={bottomRef} />
+        </div>
+      </div>
+
+      <div className="composer-wrap">
+        <div className="composer-inner">
+          {showSlash && filteredSlash.length > 0 && (
+            <div className="slash-menu">
+              {filteredSlash.map((item) => (
+                <button
+                  key={item.cmd}
+                  type="button"
+                  className="slash-item"
+                  onClick={() => {
+                    onSlashNavigate(item.cmd);
+                    setInput('');
+                    setShowSlash(false);
+                  }}
+                >
+                  <code>{item.cmd}</code>
+                  <span>{item.desc}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <form className="composer-box" onSubmit={handleSubmit}>
+            <textarea
+              ref={inputRef}
+              id="chat-composer-input"
+              className="composer-input"
+              placeholder={`Message ${brand.appName}... (Type / for commands, Enter to send)`}
+              value={input}
+              onChange={handleChange}
+              onKeyDown={handleKeyDown}
+              rows={2}
+            />
+            <div className="composer-bar">
+              <div className="composer-hints">
+                <span className="pill">
+                  <Bot size={11} />
+                  {settings.provider === 'demo' ? 'Local Demo Agent' : `${settings.provider}: ${settings.model}`}
+                </span>
+                <span className="pill">
+                  {skills.filter((s) => s.enabled).length} skills ready
+                </span>
+              </div>
+              {isRunning ? (
+                <button type="button" className="btn-danger" onClick={onStop}>
+                  <Square size={12} fill="currentColor" /> Stop
+                </button>
+              ) : (
+                <button
+                  id="chat-send-btn"
+                  type="submit"
+                  className="btn-primary auto"
+                  disabled={!input.trim()}
+                >
+                  <Send size={13} /> Send
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}

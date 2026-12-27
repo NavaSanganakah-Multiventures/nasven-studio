@@ -1,0 +1,6 @@
+{
+  "name": "code-reviewer",
+  "version": "1.0.0",
+  "description": "Structured code review checklist and security audit workflow for pull requests and refactors.",
+  "author": "Starter Kit"
+}

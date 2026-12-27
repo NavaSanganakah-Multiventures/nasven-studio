@@ -1,0 +1,283 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT_DIR = path.resolve(__dirname, '..');
+
+// When packaged inside Electron (Windows .exe / macOS .app), ROOT_DIR/app.asar is read-only.
+// electron/main.cjs passes AGENT_STUDIO_DATA_DIR pointing to the OS userData folder.
+export const USER_DATA_ROOT = process.env.AGENT_STUDIO_DATA_DIR
+  ? path.resolve(process.env.AGENT_STUDIO_DATA_DIR)
+  : ROOT_DIR;
+
+export const CONFIG_DIR = path.join(USER_DATA_ROOT, 'config');
+export const DATA_DIR = path.join(USER_DATA_ROOT, 'data');
+export const BUNDLED_EXTENSIONS_DIR = path.join(ROOT_DIR, 'extensions');
+export const EXTENSIONS_DIR = path.join(USER_DATA_ROOT, 'extensions');
+export const BUNDLED_SAMPLE_WS = path.join(ROOT_DIR, 'sample-workspace');
+export const DEFAULT_WORKSPACE_DIR = path.join(USER_DATA_ROOT, 'sample-workspace');
+
+const BRAND_FILE = path.join(CONFIG_DIR, 'brand.json');
+const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json');
+const CONVS_FILE = path.join(DATA_DIR, 'conversations.json');
+const HOOK_LOG_FILE = path.join(DATA_DIR, 'hook-events.json');
+const ARTIFACTS_DIR = path.join(DATA_DIR, 'artifacts');
+
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+function copyDirRecursiveIfMissing(src, dest) {
+  if (!fs.existsSync(src)) return;
+  if (path.resolve(src) === path.resolve(dest)) return;
+  ensureDir(dest);
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRecursiveIfMissing(srcPath, destPath);
+    } else if (!fs.existsSync(destPath)) {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+function readJson(filePath, fallback) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonAtomic(filePath, data) {
+  ensureDir(path.dirname(filePath));
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+  // On Windows, renameSync over an existing file can occasionally EPERM if AV scans it; unlink fallback keeps it rock solid.
+  try {
+    fs.renameSync(tmp, filePath);
+  } catch {
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch {
+      // ignore
+    }
+    fs.renameSync(tmp, filePath);
+  }
+}
+
+ensureDir(CONFIG_DIR);
+ensureDir(DATA_DIR);
+ensureDir(EXTENSIONS_DIR);
+ensureDir(ARTIFACTS_DIR);
+
+// Seed starter extensions & sample workspace into writable userData dir on desktop first launch
+if (path.resolve(USER_DATA_ROOT) !== path.resolve(ROOT_DIR)) {
+  copyDirRecursiveIfMissing(path.join(ROOT_DIR, 'config'), CONFIG_DIR);
+  copyDirRecursiveIfMissing(BUNDLED_EXTENSIONS_DIR, EXTENSIONS_DIR);
+  copyDirRecursiveIfMissing(BUNDLED_SAMPLE_WS, DEFAULT_WORKSPACE_DIR);
+}
+
+export const DEFAULT_BRAND = {
+  appName: 'Nova Studio',
+  shortName: 'Nova',
+  tagline: 'Your Own Modular AI Agent Workspace',
+  logoMark: 'N',
+  accentColor: '#2ea08f',
+  theme: 'dark',
+  configDirName: '.myagent',
+  assistantPersona:
+    "You are {appName}, a capable, careful, and helpful AI coding agent working inside the user's workspace. Use available tools to inspect files, make precise edits, run commands, load skills on demand, delegate subtasks to subagents, and create artifacts when helpful.",
+  welcomeHeadline: 'What would you like to build today?',
+  welcomeSubtitle:
+    'Modular plugins, progressive skills, lifecycle hooks, MCP servers, and live artifacts — 100% under your own brand.',
+  footerText: 'Powered by your own customizable agent engine',
+};
+
+export const DEFAULT_SETTINGS = {
+  provider: 'demo',
+  model: 'demo-smart-agent',
+  baseUrl: '',
+  apiKeys: {
+    gemini: '',
+    openai: '',
+    anthropic: '',
+    custom: '',
+  },
+  ollamaUrl: 'http://localhost:11434',
+  temperature: 0.2,
+  maxSteps: 12,
+  permissionMode: 'ask',
+  workspaceDir: './sample-workspace',
+  enableHooks: true,
+  enableSubagents: true,
+  disabledPlugins: [],
+  disabledSkills: [],
+};
+
+export function getBrand() {
+  return { ...DEFAULT_BRAND, ...readJson(BRAND_FILE, {}) };
+}
+
+export function saveBrand(partial) {
+  const current = getBrand();
+  const next = {
+    ...current,
+    ...partial,
+  };
+  if (typeof next.configDirName === 'string') {
+    const cleaned = next.configDirName.trim().replace(/[^a-zA-Z0-9._-]/g, '');
+    next.configDirName = cleaned.startsWith('.') ? cleaned : cleaned ? `.${cleaned}` : '.myagent';
+  }
+  if (typeof next.accentColor === 'string' && !/^#[0-9a-fA-F]{6}$/.test(next.accentColor.trim())) {
+    next.accentColor = current.accentColor;
+  }
+  if (next.theme !== 'dark' && next.theme !== 'light') {
+    next.theme = 'dark';
+  }
+  writeJsonAtomic(BRAND_FILE, next);
+  return next;
+}
+
+export function getSettingsRaw() {
+  const saved = readJson(SETTINGS_FILE, {});
+  return {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    apiKeys: {
+      ...DEFAULT_SETTINGS.apiKeys,
+      ...(saved.apiKeys || {}),
+    },
+    disabledPlugins: Array.isArray(saved.disabledPlugins) ? saved.disabledPlugins : [],
+    disabledSkills: Array.isArray(saved.disabledSkills) ? saved.disabledSkills : [],
+  };
+}
+
+export function getSettingsPublic() {
+  const raw = getSettingsRaw();
+  const keyStatus = {};
+  for (const [k, v] of Object.entries(raw.apiKeys || {})) {
+    const trimmed = String(v || '').trim();
+    keyStatus[k] = {
+      hasKey: trimmed.length > 0,
+      last4: trimmed.length >= 4 ? trimmed.slice(-4) : '',
+    };
+  }
+  const { apiKeys, ...rest } = raw;
+  return {
+    ...rest,
+    apiKeyStatus: keyStatus,
+    resolvedWorkspaceDir: resolveWorkspaceDir(raw.workspaceDir),
+    platform: process.platform,
+    dataDir: USER_DATA_ROOT,
+  };
+}
+
+export function saveSettings(partial) {
+  const current = getSettingsRaw();
+  const nextApiKeys = { ...current.apiKeys };
+  if (partial.apiKeys && typeof partial.apiKeys === 'object') {
+    for (const [k, v] of Object.entries(partial.apiKeys)) {
+      if (v === '__CLEAR__') {
+        nextApiKeys[k] = '';
+      } else if (typeof v === 'string' && v.trim().length > 0) {
+        nextApiKeys[k] = v.trim();
+      }
+    }
+  }
+  const next = {
+    ...current,
+    ...partial,
+    apiKeys: nextApiKeys,
+  };
+  writeJsonAtomic(SETTINGS_FILE, next);
+  return getSettingsPublic();
+}
+
+export function resolveWorkspaceDir(inputDir) {
+  const target = inputDir || getSettingsRaw().workspaceDir || './sample-workspace';
+  const resolved = path.isAbsolute(target) ? path.resolve(target) : path.resolve(USER_DATA_ROOT, target);
+  ensureDir(resolved);
+  return resolved;
+}
+
+export function getConversations() {
+  return readJson(CONVS_FILE, []);
+}
+
+export function saveConversations(list) {
+  writeJsonAtomic(CONVS_FILE, list);
+}
+
+export function getConversation(id) {
+  return getConversations().find((c) => c.id === id) || null;
+}
+
+export function createConversation(title = 'New Conversation') {
+  const convs = getConversations();
+  const now = new Date().toISOString();
+  const conv = {
+    id: crypto.randomUUID(),
+    title,
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+    steps: [],
+    artifacts: [],
+    subagents: [],
+  };
+  convs.unshift(conv);
+  saveConversations(convs);
+  return conv;
+}
+
+export function updateConversation(id, updater) {
+  const convs = getConversations();
+  const idx = convs.findIndex((c) => c.id === id);
+  if (idx === -1) return null;
+  const updated = typeof updater === 'function' ? updater(convs[idx]) : { ...convs[idx], ...updater };
+  updated.updatedAt = new Date().toISOString();
+  convs[idx] = updated;
+  convs.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  saveConversations(convs);
+  return updated;
+}
+
+export function deleteConversation(id) {
+  const convs = getConversations();
+  const next = convs.filter((c) => c.id !== id);
+  saveConversations(next);
+  return next.length !== convs.length;
+}
+
+export function saveArtifactFile(convId, artifact) {
+  const dir = path.join(ARTIFACTS_DIR, convId);
+  ensureDir(dir);
+  const safeName = path.basename(artifact.filename || `${artifact.id}.md`).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const fullPath = path.join(dir, safeName);
+  fs.writeFileSync(fullPath, artifact.content, 'utf8');
+  return { ...artifact, filename: safeName, filePath: fullPath };
+}
+
+export function getHookEvents() {
+  return readJson(HOOK_LOG_FILE, []);
+}
+
+export function appendHookEvent(evt) {
+  const list = getHookEvents();
+  list.unshift({
+    id: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    ...evt,
+  });
+  writeJsonAtomic(HOOK_LOG_FILE, list.slice(0, 100));
+  return list[0];
+}
+
+export function clearHookEvents() {
+  writeJsonAtomic(HOOK_LOG_FILE, []);
+}

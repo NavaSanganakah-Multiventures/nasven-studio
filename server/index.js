@@ -1,0 +1,359 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import cors from 'cors';
+import {
+  buildSystemPrompt,
+  resolveApproval,
+  runAgentTurn,
+  stopRun,
+} from './agent.js';
+import {
+  createPlugin,
+  createSkill,
+  deletePlugin,
+  deleteRule,
+  deleteSkillFile,
+  discoverAll,
+  getEditableHooksConfig,
+  getEditableMcpConfig,
+  saveEditableHooksConfig,
+  saveEditableMcpConfig,
+  saveRule,
+  togglePlugin,
+  toggleSkill,
+  updateSkillFile,
+} from './customizations.js';
+import {
+  callMcpTool,
+  connectMcpServer,
+  disconnectAllMcpServers,
+  disconnectMcpServer,
+  getMcpStatuses,
+} from './mcpClient.js';
+import {
+  ROOT_DIR,
+  clearHookEvents,
+  createConversation,
+  deleteConversation,
+  getBrand,
+  getConversation,
+  getConversations,
+  getHookEvents,
+  getSettingsPublic,
+  resolveWorkspaceDir,
+  saveBrand,
+  saveSettings,
+  updateConversation,
+} from './store.js';
+import { getWorkspaceGitDiff, listWorkspaceFiles, runShellInWorkspace } from './tools.js';
+
+const app = express();
+const PORT = Number(process.env.PORT || 4100);
+
+app.use(cors());
+app.use(express.json({ limit: '4mb' }));
+
+// Health
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, brand: getBrand().appName, time: new Date().toISOString() });
+});
+
+/* ---------------- BRANDING (WHITE-LABEL) ---------------- */
+app.get('/api/brand', (_req, res) => {
+  res.json(getBrand());
+});
+
+app.put('/api/brand', (req, res) => {
+  try {
+    const updated = saveBrand(req.body || {});
+    res.json(updated);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+/* ---------------- SETTINGS ---------------- */
+app.get('/api/settings', (_req, res) => {
+  res.json(getSettingsPublic());
+});
+
+app.put('/api/settings', (req, res) => {
+  try {
+    const updated = saveSettings(req.body || {});
+    res.json(updated);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/system-prompt-preview', (_req, res) => {
+  res.json({ systemPrompt: buildSystemPrompt() });
+});
+
+/* ---------------- CONVERSATIONS ---------------- */
+app.get('/api/conversations', (_req, res) => {
+  const list = getConversations().map((c) => ({
+    id: c.id,
+    title: c.title,
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt,
+    messageCount: (c.messages || []).length,
+    artifactCount: (c.artifacts || []).length,
+  }));
+  res.json(list);
+});
+
+app.post('/api/conversations', (req, res) => {
+  const conv = createConversation(req.body?.title || 'New Conversation');
+  res.status(201).json(conv);
+});
+
+app.get('/api/conversations/:id', (req, res) => {
+  const conv = getConversation(req.params.id);
+  if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+  res.json(conv);
+});
+
+app.patch('/api/conversations/:id', (req, res) => {
+  const updated = updateConversation(req.params.id, (c) => ({
+    ...c,
+    title: typeof req.body?.title === 'string' ? req.body.title.trim() || c.title : c.title,
+  }));
+  if (!updated) return res.status(404).json({ error: 'Conversation not found' });
+  res.json(updated);
+});
+
+app.delete('/api/conversations/:id', (req, res) => {
+  const ok = deleteConversation(req.params.id);
+  if (!ok) return res.status(404).json({ error: 'Conversation not found' });
+  res.json({ deleted: true });
+});
+
+/* ---------------- STREAMING CHAT RUN ---------------- */
+app.post('/api/conversations/:id/chat', async (req, res) => {
+  const convId = req.params.id;
+  const message = String(req.body?.message || '').trim();
+  if (!message) return res.status(400).json({ error: 'Message is required' });
+  if (!getConversation(convId)) return res.status(404).json({ error: 'Conversation not found' });
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const sendEvent = (event, data) => {
+    if (res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  res.on('close', () => {
+    // Only stop if client disconnected mid-response unexpectedly
+    if (!res.writableEnded) stopRun(convId);
+  });
+
+  await runAgentTurn({ convId, userMessage: message, sendEvent });
+  res.end();
+});
+
+app.post('/api/conversations/:id/stop', (req, res) => {
+  const stopped = stopRun(req.params.id);
+  res.json({ stopped });
+});
+
+app.post('/api/approvals/:approvalId', (req, res) => {
+  const ok = resolveApproval(req.params.approvalId, req.body?.approved === true);
+  if (!ok) return res.status(404).json({ error: 'Approval request not found or expired' });
+  res.json({ ok: true, approved: req.body?.approved === true });
+});
+
+/* ---------------- WORKSPACE & TERMINAL ---------------- */
+app.get('/api/workspace/files', (_req, res) => {
+  try {
+    res.json({ workspace: resolveWorkspaceDir(), files: listWorkspaceFiles('.', 200) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/workspace/diff', async (_req, res) => {
+  const diff = await getWorkspaceGitDiff();
+  res.json(diff);
+});
+
+app.post('/api/workspace/terminal', async (req, res) => {
+  const command = String(req.body?.command || '').trim();
+  if (!command) return res.status(400).json({ error: 'Command is required' });
+  const result = await runShellInWorkspace(command);
+  res.json(result);
+});
+
+/* ---------------- CUSTOMIZATIONS: PLUGINS, SKILLS, RULES, HOOKS ---------------- */
+app.get('/api/customizations', (_req, res) => {
+  res.json({
+    ...discoverAll(),
+    editableHooks: getEditableHooksConfig(),
+    editableMcp: getEditableMcpConfig(),
+    hookEvents: getHookEvents(),
+    mcpStatuses: getMcpStatuses(),
+  });
+});
+
+app.post('/api/plugins', (req, res) => {
+  try {
+    const created = createPlugin(req.body || {});
+    res.status(201).json(created);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/plugins/:name/toggle', (req, res) => {
+  togglePlugin(req.params.name, Boolean(req.body?.enabled));
+  res.json({ ok: true, customizations: discoverAll() });
+});
+
+app.delete('/api/plugins/:name', (req, res) => {
+  try {
+    res.json(deletePlugin(req.params.name));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/skills', (req, res) => {
+  try {
+    res.status(201).json(createSkill(req.body || {}));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put('/api/skills/file', (req, res) => {
+  try {
+    res.json(updateSkillFile(req.body?.path, req.body?.raw));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/skills/:name/toggle', (req, res) => {
+  toggleSkill(req.params.name, Boolean(req.body?.enabled));
+  res.json({ ok: true });
+});
+
+app.delete('/api/skills/file', (req, res) => {
+  try {
+    res.json(deleteSkillFile(req.body?.path));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/rules', (req, res) => {
+  try {
+    res.status(201).json(saveRule(req.body || {}));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/rules/file', (req, res) => {
+  try {
+    res.json(deleteRule(req.body?.path));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put('/api/hooks', (req, res) => {
+  try {
+    res.json(saveEditableHooksConfig(req.body || {}));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/hooks/events', (_req, res) => {
+  clearHookEvents();
+  res.json({ ok: true });
+});
+
+/* ---------------- MCP SERVERS ---------------- */
+app.get('/api/mcp', (_req, res) => {
+  res.json({ config: getEditableMcpConfig(), statuses: getMcpStatuses() });
+});
+
+app.put('/api/mcp', (req, res) => {
+  try {
+    const saved = saveEditableMcpConfig(req.body || {});
+    res.json({ config: saved, statuses: getMcpStatuses() });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/mcp/:name/connect', async (req, res) => {
+  try {
+    const session = await connectMcpServer(req.params.name);
+    res.json({ ok: true, session, statuses: getMcpStatuses() });
+  } catch (err) {
+    res.status(500).json({ error: err.message, statuses: getMcpStatuses() });
+  }
+});
+
+app.post('/api/mcp/:name/disconnect', (req, res) => {
+  disconnectMcpServer(req.params.name);
+  res.json({ ok: true, statuses: getMcpStatuses() });
+});
+
+app.post('/api/mcp/:name/call', async (req, res) => {
+  try {
+    const result = await callMcpTool(req.params.name, req.body?.tool, req.body?.args || {});
+    res.json({ ok: true, result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/* ---------------- STATIC FRONTEND ---------------- */
+const distDir = path.join(ROOT_DIR, 'dist');
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+} else {
+  app.get('/', (_req, res) => {
+    res.type('text/plain').send('Frontend build not found yet. Run "npm run build" or "npm run dev:full".');
+  });
+}
+
+export function startServer({ port = PORT, host = '127.0.0.1' } = {}) {
+  return new Promise((resolve, reject) => {
+    const server = app.listen(port, host, () => {
+      const addr = server.address();
+      const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+      const url = `http://127.0.0.1:${actualPort}`;
+      const brand = getBrand();
+      console.log(`\n🚀 ${brand.appName} server running at ${url}`);
+      console.log(`   Workspace: ${resolveWorkspaceDir()}`);
+      console.log(`   Config Dir: ${brand.configDirName}\n`);
+      resolve({ app, server, port: actualPort, url });
+    });
+    server.on('error', reject);
+  });
+}
+
+export function stopAllServices() {
+  disconnectAllMcpServers();
+}
+
+// Start automatically only when invoked directly via `node server/index.js`
+import { pathToFileURL } from 'node:url';
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  startServer({ port: PORT, host: process.env.HOST || '0.0.0.0' }).catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

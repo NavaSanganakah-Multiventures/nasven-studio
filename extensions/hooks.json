@@ -1,0 +1,16 @@
+{
+  "hooks": [
+    {
+      "name": "log-tool-audit",
+      "event": "post_tool_use",
+      "enabled": true,
+      "command": "node extensions/hooks/log-audit.mjs"
+    },
+    {
+      "name": "notify-user-turn",
+      "event": "on_user_message",
+      "enabled": false,
+      "command": "node extensions/hooks/log-audit.mjs"
+    }
+  ]
+}

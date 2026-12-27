@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "system-info": {
+      "command": "node",
+      "args": ["extensions/mcp/system-info-mcp.mjs"],
+      "description": "Built-in local stdio MCP server providing live system diagnostics, timestamps, and text analysis."
+    }
+  }
+}

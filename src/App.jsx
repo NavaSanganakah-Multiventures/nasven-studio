@@ -1,0 +1,522 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  FolderGit2,
+  Menu,
+  MessageSquare,
+  Palette,
+  PanelRight,
+  Plug,
+  Plus,
+  Puzzle,
+  ScrollText,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import { apiJson, streamChat } from './lib/api.js';
+import ChatView from './components/ChatView.jsx';
+import AuxPane from './components/AuxPane.jsx';
+import PluginsView from './components/PluginsView.jsx';
+import SkillsView from './components/SkillsView.jsx';
+import RulesHooksView from './components/RulesHooksView.jsx';
+import McpView from './components/McpView.jsx';
+import SettingsBrandView from './components/SettingsBrandView.jsx';
+
+export default function App() {
+  const [brand, setBrand] = useState({
+    appName: 'Nova Studio',
+    shortName: 'Nova',
+    tagline: 'Your Own Modular AI Agent Workspace',
+    logoMark: 'N',
+    accentColor: '#2ea08f',
+    theme: 'dark',
+    configDirName: '.myagent',
+    welcomeHeadline: 'What would you like to build today?',
+    welcomeSubtitle: 'Modular plugins, progressive skills, lifecycle hooks, MCP servers, and live artifacts.',
+  });
+  const [settings, setSettings] = useState({
+    provider: 'demo',
+    model: 'demo-smart-agent',
+    permissionMode: 'ask',
+    workspaceDir: './sample-workspace',
+  });
+  const [customizations, setCustomizations] = useState({
+    plugins: [],
+    skills: [],
+    rules: [],
+    hooks: [],
+    hookEvents: [],
+    mcpStatuses: [],
+  });
+  const [convList, setConvList] = useState([]);
+  const [activeConv, setActiveConv] = useState(null);
+  const [page, setPage] = useState('workspace');
+  const [auxTab, setAuxTab] = useState('artifacts');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [auxOpen, setAuxOpen] = useState(true);
+  const [isRunning, setIsRunning] = useState(false);
+  const [toast, setToast] = useState('');
+  const abortRef = useRef(null);
+
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? '' : prev));
+    }, 3000);
+  }, []);
+
+  // Apply live white-label branding to DOM
+  useEffect(() => {
+    document.title = `${brand.appName} — ${brand.tagline || 'AI Agent Workspace'}`;
+    document.documentElement.setAttribute('data-theme', brand.theme || 'dark');
+    if (brand.accentColor) {
+      document.documentElement.style.setProperty('--accent', brand.accentColor);
+    }
+  }, [brand]);
+
+  const refreshCustomizations = useCallback(async () => {
+    const data = await apiJson('/api/customizations');
+    setCustomizations(data);
+  }, []);
+
+  const refreshConvList = useCallback(async () => {
+    const list = await apiJson('/api/conversations');
+    setConvList(list);
+    return list;
+  }, []);
+
+  const loadConversation = useCallback(async (id) => {
+    const conv = await apiJson(`/api/conversations/${id}`);
+    setActiveConv(conv);
+    setPage('workspace');
+  }, []);
+
+  // Initial load
+  useEffect(() => {
+    (async () => {
+      try {
+        const [b, s, cust, list] = await Promise.all([
+          apiJson('/api/brand'),
+          apiJson('/api/settings'),
+          apiJson('/api/customizations'),
+          apiJson('/api/conversations'),
+        ]);
+        setBrand(b);
+        setSettings(s);
+        setCustomizations(cust);
+        setConvList(list);
+        if (list.length > 0) {
+          const full = await apiJson(`/api/conversations/${list[0].id}`);
+          setActiveConv(full);
+        } else {
+          const created = await apiJson('/api/conversations', {
+            method: 'POST',
+            body: JSON.stringify({ title: 'Welcome Chat' }),
+          });
+          setActiveConv(created);
+          setConvList([created]);
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    })();
+  }, [showToast]);
+
+  // Listen for native desktop menu "Choose Workspace Folder..." (Ctrl+O)
+  useEffect(() => {
+    if (!window.desktopAPI?.onWorkspaceSelected) return undefined;
+    return window.desktopAPI.onWorkspaceSelected(async (folderPath) => {
+      try {
+        const updated = await apiJson('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({ workspaceDir: folderPath }),
+        });
+        setSettings(updated);
+        await refreshCustomizations();
+        showToast(`Workspace switched to ${folderPath}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }, [refreshCustomizations, showToast]);
+
+  const handleNewConversation = async () => {
+    const created = await apiJson('/api/conversations', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'New Conversation' }),
+    });
+    setActiveConv(created);
+    await refreshConvList();
+    setPage('workspace');
+  };
+
+  const handleDeleteConversation = async (e, id) => {
+    e.stopPropagation();
+    await apiJson(`/api/conversations/${id}`, { method: 'DELETE' });
+    const list = await refreshConvList();
+    if (activeConv?.id === id) {
+      if (list.length > 0) {
+        await loadConversation(list[0].id);
+      } else {
+        await handleNewConversation();
+      }
+    }
+  };
+
+  const handleSend = async (text) => {
+    if (!activeConv || isRunning) return;
+    setIsRunning(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      await streamChat(
+        activeConv.id,
+        text,
+        (event, data) => {
+          if (event === 'user_message') {
+            setActiveConv((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    title: data.title || prev.title,
+                    messages: [...(prev.messages || []), data.message],
+                  }
+                : prev
+            );
+            refreshConvList();
+          } else if (event === 'assistant_message') {
+            setActiveConv((prev) =>
+              prev ? { ...prev, messages: [...(prev.messages || []), data.message] } : prev
+            );
+          } else if (event === 'tool_start' || event === 'tool_approval_required') {
+            setActiveConv((prev) => {
+              if (!prev) return prev;
+              const msgs = prev.messages.map((m) => {
+                if (m.id !== data.messageId) return m;
+                const existing = (m.toolCalls || []).filter((t) => t.id !== data.toolCall.id);
+                return { ...m, toolCalls: [...existing, data.toolCall] };
+              });
+              return { ...prev, messages: msgs };
+            });
+          } else if (event === 'tool_result') {
+            setActiveConv((prev) => {
+              if (!prev) return prev;
+              const msgs = prev.messages.map((m) => {
+                if (m.id !== data.messageId) return m;
+                const existing = (m.toolCalls || []).filter((t) => t.id !== data.toolCall.id);
+                return { ...m, toolCalls: [...existing, data.toolCall] };
+              });
+              return { ...prev, messages: msgs };
+            });
+          } else if (event === 'steps_update') {
+            setActiveConv((prev) => (prev ? { ...prev, steps: data.steps } : prev));
+            setAuxTab('tasks');
+          } else if (event === 'artifact_created') {
+            setActiveConv((prev) =>
+              prev ? { ...prev, artifacts: [data.artifact, ...(prev.artifacts || [])] } : prev
+            );
+            setAuxTab('artifacts');
+            setAuxOpen(true);
+            showToast(`Artifact created: ${data.artifact.title}`);
+          } else if (event === 'subagent_update') {
+            setActiveConv((prev) => {
+              if (!prev) return prev;
+              const list = [...(prev.subagents || [])];
+              const idx = list.findIndex((s) => s.id === data.subagent.id);
+              if (idx >= 0) list[idx] = data.subagent;
+              else list.unshift(data.subagent);
+              return { ...prev, subagents: list };
+            });
+            setAuxTab('subagents');
+          } else if (event === 'hook_event') {
+            refreshCustomizations();
+          } else if (event === 'done' && data.conversation) {
+            setActiveConv(data.conversation);
+            refreshConvList();
+          } else if (event === 'error') {
+            showToast(data.message || 'Error during turn');
+          }
+        },
+        controller.signal
+      );
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        showToast(err.message);
+      }
+    } finally {
+      setIsRunning(false);
+      abortRef.current = null;
+    }
+  };
+
+  const handleStop = async () => {
+    abortRef.current?.abort();
+    if (activeConv) {
+      await apiJson(`/api/conversations/${activeConv.id}/stop`, { method: 'POST' }).catch(() => {});
+    }
+    setIsRunning(false);
+  };
+
+  const handleApprove = async (approvalId, approved) => {
+    try {
+      await apiJson(`/api/approvals/${approvalId}`, {
+        method: 'POST',
+        body: JSON.stringify({ approved }),
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const togglePermissionMode = async () => {
+    const next = settings.permissionMode === 'ask' ? 'auto' : 'ask';
+    const updated = await apiJson('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ permissionMode: next }),
+    });
+    setSettings(updated);
+    showToast(`Permission mode: ${next === 'ask' ? 'Ask before writes/commands' : 'Full Auto'}`);
+  };
+
+  const handleSlashNavigate = (cmd) => {
+    if (cmd === '/new') handleNewConversation();
+    else if (cmd === '/plugins') setPage('plugins');
+    else if (cmd === '/skills') setPage('skills');
+    else if (cmd === '/rules') setPage('rules');
+    else if (cmd === '/mcp') setPage('mcp');
+    else if (cmd === '/brand') setPage('settings');
+  };
+
+  const connectedMcpCount = (customizations.mcpStatuses || []).filter(
+    (m) => m.status === 'connected'
+  ).length;
+
+  return (
+    <div className="app-shell">
+      {/* LEFT SIDEBAR */}
+      <aside className={`sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
+        <div className="sidebar-brand">
+          <div className="brand-mark">{brand.logoMark || 'N'}</div>
+          <div className="brand-text">
+            <div className="brand-name">{brand.appName}</div>
+            <div className="brand-tagline">{brand.tagline}</div>
+          </div>
+        </div>
+
+        <div className="sidebar-action">
+          <button
+            id="new-conversation-btn"
+            type="button"
+            className="btn-primary"
+            onClick={handleNewConversation}
+          >
+            <Plus size={15} /> New Conversation
+          </button>
+        </div>
+
+        <nav className="sidebar-nav">
+          <button
+            type="button"
+            className={`nav-item ${page === 'workspace' ? 'active' : ''}`}
+            onClick={() => setPage('workspace')}
+          >
+            <MessageSquare size={15} /> Workspace
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${page === 'plugins' ? 'active' : ''}`}
+            onClick={() => setPage('plugins')}
+          >
+            <Puzzle size={15} /> Plugins
+            <span className="nav-badge">{customizations.plugins.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${page === 'skills' ? 'active' : ''}`}
+            onClick={() => setPage('skills')}
+          >
+            <BookOpen size={15} /> Skills
+            <span className="nav-badge">{customizations.skills.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${page === 'rules' ? 'active' : ''}`}
+            onClick={() => setPage('rules')}
+          >
+            <ScrollText size={15} /> Rules & Hooks
+            <span className="nav-badge">{customizations.rules.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${page === 'mcp' ? 'active' : ''}`}
+            onClick={() => setPage('mcp')}
+          >
+            <Plug size={15} /> MCP Servers
+            <span className="nav-badge">
+              {connectedMcpCount}/{customizations.mcpStatuses?.length || 0}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${page === 'settings' ? 'active' : ''}`}
+            onClick={() => setPage('settings')}
+          >
+            <Palette size={15} /> Settings & Brand
+          </button>
+        </nav>
+
+        <div className="sidebar-section-label">
+          <span>History</span>
+          <span>{convList.length}</span>
+        </div>
+
+        <div className="conv-list">
+          {convList.map((c) => (
+            <div
+              key={c.id}
+              className={`conv-item ${activeConv?.id === c.id && page === 'workspace' ? 'active' : ''}`}
+              onClick={() => loadConversation(c.id)}
+            >
+              <MessageSquare size={13} style={{ flexShrink: 0 }} />
+              <span className="conv-title">{c.title}</span>
+              <button
+                type="button"
+                className="conv-del"
+                title="Delete conversation"
+                onClick={(e) => handleDeleteConversation(e, c.id)}
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className="sidebar-footer">
+          <span className={`status-dot ${settings.provider === 'demo' ? 'warn' : 'on'}`} />
+          <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {settings.provider === 'demo' ? 'Local Demo Mode' : `${settings.provider} · ${settings.model}`}
+          </span>
+        </div>
+      </aside>
+
+      {/* MAIN AREA */}
+      <main className="main-area">
+        <header className="topbar">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setSidebarOpen((v) => !v)}
+            title="Toggle sidebar"
+          >
+            <Menu size={17} />
+          </button>
+
+          <div className="topbar-title">
+            {page === 'workspace'
+              ? activeConv?.title || brand.appName
+              : page === 'plugins'
+                ? 'Plugins Manager'
+                : page === 'skills'
+                  ? 'Skills Library'
+                  : page === 'rules'
+                    ? 'Rules & Hooks'
+                    : page === 'mcp'
+                      ? 'MCP Servers'
+                      : 'Settings & Brand'}
+          </div>
+
+          <div className="topbar-spacer" />
+
+          <span className="pill" title={settings.resolvedWorkspaceDir || settings.workspaceDir}>
+            <FolderGit2 size={12} />
+            {settings.workspaceDir || './sample-workspace'}
+          </span>
+
+          <button
+            type="button"
+            className={`pill pill-btn ${settings.permissionMode === 'ask' ? 'accent' : 'warning'}`}
+            onClick={togglePermissionMode}
+            title="Switch permission mode"
+          >
+            <ShieldCheck size={12} />
+            {settings.permissionMode === 'ask' ? 'Ask Mode' : 'Full Auto'}
+          </button>
+
+          {page === 'workspace' && (
+            <button
+              type="button"
+              className={`icon-btn ${auxOpen ? 'active' : ''}`}
+              onClick={() => setAuxOpen((v) => !v)}
+              title="Toggle auxiliary pane"
+            >
+              <PanelRight size={17} />
+            </button>
+          )}
+        </header>
+
+        {page === 'workspace' ? (
+          <div className="workspace-body">
+            <ChatView
+              brand={brand}
+              settings={settings}
+              conversation={activeConv}
+              isRunning={isRunning}
+              onSend={handleSend}
+              onStop={handleStop}
+              onApprove={handleApprove}
+              onSlashNavigate={handleSlashNavigate}
+              skills={customizations.skills}
+            />
+            {auxOpen && (
+              <AuxPane
+                conversation={activeConv}
+                activeTab={auxTab}
+                setActiveTab={setAuxTab}
+                onToast={showToast}
+                mobileOpen={auxOpen}
+              />
+            )}
+          </div>
+        ) : page === 'plugins' ? (
+          <PluginsView
+            customizations={customizations}
+            onRefresh={refreshCustomizations}
+            onToast={showToast}
+          />
+        ) : page === 'skills' ? (
+          <SkillsView
+            customizations={customizations}
+            onRefresh={refreshCustomizations}
+            onToast={showToast}
+          />
+        ) : page === 'rules' ? (
+          <RulesHooksView
+            customizations={customizations}
+            onRefresh={refreshCustomizations}
+            onToast={showToast}
+          />
+        ) : page === 'mcp' ? (
+          <McpView
+            customizations={customizations}
+            onRefresh={refreshCustomizations}
+            onToast={showToast}
+          />
+        ) : (
+          <SettingsBrandView
+            brand={brand}
+            settings={settings}
+            onBrandSaved={(b) => setBrand(b)}
+            onSettingsSaved={(s) => {
+              setSettings(s);
+              refreshCustomizations();
+            }}
+            onToast={showToast}
+          />
+        )}
+      </main>
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}

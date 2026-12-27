@@ -1,0 +1,88 @@
+{
+  "name": "my-agent-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.cjs",
+  "description": "Self-hosted, white-label AI coding agent desktop studio (Windows/macOS/Linux) with Plugins, Skills, Rules, Hooks, MCP Servers, Subagents, and Artifacts.",
+  "author": "Custom Agent Studio",
+  "scripts": {
+    "dev": "node server/index.js",
+    "dev:ui": "vite",
+    "dev:full": "node server/dev.js",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "desktop": "vite build && electron .",
+    "dist:win": "vite build && electron-builder --win",
+    "dist:mac": "vite build && electron-builder --mac",
+    "dist:linux": "vite build && electron-builder --linux"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dompurify": "^3.2.4",
+    "express": "^4.21.2",
+    "lucide-react": "^0.475.0",
+    "marked": "^15.0.6",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8",
+    "vite": "^6.1.0"
+  },
+  "build": {
+    "appId": "com.custom.agentstudio",
+    "productName": "Nova Studio",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "server/**/*",
+      "config/brand.json",
+      "extensions/**/*",
+      "sample-workspace/**/*",
+      "build/icon.png",
+      "package.json",
+      "!config/settings.json",
+      "!data/**/*"
+    ],
+    "asarUnpack": [
+      "extensions/**/*",
+      "sample-workspace/**/*"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "${productName}-${version}-${arch}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "target": ["dmg"]
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "target": ["AppImage"]
+    }
+  }
+}
