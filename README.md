@@ -23,8 +23,8 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ### Option 1 — Download Ready `.exe` Installer (Recommended)
 The **Build Desktop App (Windows)** GitHub Actions workflow automatically builds both:
-- `Nasven Studio-1.0.0-x64-nsis.exe` (Windows Installer)
-- `Nasven Studio-1.0.0-x64-portable.exe` (No-install Portable App)
+- `Nasven Studio-1.0.0-x64-Setup.exe` (Windows Installer)
+- `Nasven Studio-1.0.0-x64-Portable.exe` (No-install Portable App)
 
 Download from **[Releases](https://github.com/NavaSanganakah-Multiventures/nasven-studio/releases)** or **Actions → latest workflow run → Artifacts → `windows-desktop-app`**.
 
