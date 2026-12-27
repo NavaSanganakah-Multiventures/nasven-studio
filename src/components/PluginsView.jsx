@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { BookOpen, Plus, Puzzle, ScrollText, Trash2, Webhook } from 'lucide-react';
+import { BookOpen, DownloadCloud, FolderOpen, Plus, Puzzle, ScrollText, Trash2, Webhook } from 'lucide-react';
 import { apiJson } from '../lib/api.js';
 
 export default function PluginsView({ customizations, onRefresh, onToast }) {
   const [showCreate, setShowCreate] = useState(false);
+  const [installUrl, setInstallUrl] = useState('');
+  const [localPath, setLocalPath] = useState('');
+  const [installing, setInstalling] = useState(false);
   const [form, setForm] = useState({
     name: '',
     description: '',
@@ -15,6 +18,44 @@ export default function PluginsView({ customizations, onRefresh, onToast }) {
   });
 
   const plugins = customizations?.plugins || [];
+
+  const handleInstallGitHub = async (e) => {
+    e.preventDefault();
+    if (!installUrl.trim() || installing) return;
+    setInstalling(true);
+    try {
+      const res = await apiJson('/api/extensions/install-github', {
+        method: 'POST',
+        body: JSON.stringify({ url: installUrl.trim() }),
+      });
+      setInstallUrl('');
+      await onRefresh();
+      onToast?.(`Installed ${res.installedType}: ${res.name}`);
+    } catch (err) {
+      onToast?.(err.message);
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const handleInstallLocal = async (folder) => {
+    const target = folder || localPath.trim();
+    if (!target || installing) return;
+    setInstalling(true);
+    try {
+      const res = await apiJson('/api/extensions/install-local', {
+        method: 'POST',
+        body: JSON.stringify({ folderPath: target }),
+      });
+      setLocalPath('');
+      await onRefresh();
+      onToast?.(`Installed ${res.installedType}: ${res.name}`);
+    } catch (err) {
+      onToast?.(err.message);
+    } finally {
+      setInstalling(false);
+    }
+  };
 
   const handleToggle = async (plugin) => {
     try {
@@ -65,15 +106,60 @@ export default function PluginsView({ customizations, onRefresh, onToast }) {
       <div className="page-container">
         <div className="page-head">
           <div>
-            <h1>Plugins</h1>
+            <h1>Plugins &amp; Extensions</h1>
             <p>
-              Modular bundles packaging Skills, Rules, Hooks, and MCP servers via{' '}
-              <code className="mono">plugin.json</code>.
+              Install <code className="mono">plugin.json</code>, Gemini CLI{' '}
+              <code className="mono">gemini-extension.json</code>, or shared{' '}
+              <code className="mono">SKILL.md</code> repositories via GitHub URL (ZIP — no git needed on Windows).
             </p>
           </div>
           <button type="button" className="btn-primary auto" onClick={() => setShowCreate((v) => !v)}>
             <Plus size={14} /> {showCreate ? 'Close' : 'New Plugin'}
           </button>
+        </div>
+
+        {/* Universal Extension Installer */}
+        <div className="panel-card">
+          <h3>Install External Plugin / Extension / Skill</h3>
+          <form className="row-gap" style={{ flexWrap: 'nowrap' }} onSubmit={handleInstallGitHub}>
+            <input
+              className="input mono"
+              placeholder="https://github.com/owner/plugin-or-extension-repo"
+              value={installUrl}
+              onChange={(e) => setInstallUrl(e.target.value)}
+            />
+            <button type="submit" className="btn-primary auto" disabled={installing || !installUrl.trim()}>
+              <DownloadCloud size={14} /> {installing ? 'Installing…' : 'Install from GitHub'}
+            </button>
+          </form>
+          <div className="row-gap" style={{ flexWrap: 'nowrap' }}>
+            <input
+              className="input mono"
+              placeholder="Or paste local folder path (C:\plugins\my-ext)"
+              value={localPath}
+              onChange={(e) => setLocalPath(e.target.value)}
+            />
+            {window.desktopAPI?.selectFolder && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={async () => {
+                  const picked = await window.desktopAPI.selectFolder();
+                  if (picked) handleInstallLocal(picked);
+                }}
+              >
+                <FolderOpen size={14} /> Browse…
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={installing || !localPath.trim()}
+              onClick={() => handleInstallLocal()}
+            >
+              Install Folder
+            </button>
+          </div>
         </div>
 
         {showCreate && (

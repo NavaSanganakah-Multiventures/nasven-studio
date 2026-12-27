@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { exec, execFile } from 'node:child_process';
+import { recordCheckpoint } from './checkpoints.js';
 import { discoverAll } from './customizations.js';
 import { callMcpTool, getAllConnectedMcpTools } from './mcpClient.js';
 import { resolveWorkspaceDir, saveArtifactFile } from './store.js';
@@ -241,12 +242,17 @@ export const CORE_TOOL_DEFINITIONS = [
   },
   {
     name: 'spawn_subagent',
-    description: 'Delegate a focused subtask to a specialized subagent (e.g. Research, Reviewer, Architect) and get its summary back.',
+    description: 'Delegate a focused subtask to a specialized subagent (or external agent: opencode, gemini, cline, kilo) and get its summary back.',
     parameters: {
       type: 'object',
       properties: {
         role: { type: 'string', description: 'Short role title like "Security Reviewer" or "Code Researcher"' },
         task: { type: 'string', description: 'Specific instructions for the subagent' },
+        agent: {
+          type: 'string',
+          enum: ['builtin', 'opencode', 'gemini', 'cline', 'kilo'],
+          description: 'Optional external agent backend to delegate to',
+        },
       },
       required: ['role', 'task'],
     },
@@ -255,10 +261,13 @@ export const CORE_TOOL_DEFINITIONS = [
 
 export const APPROVAL_REQUIRED_TOOLS = new Set(['write_file', 'replace_in_file', 'run_command']);
 
-export function getAllAvailableTools({ includeSubagents = true } = {}) {
-  const base = includeSubagents
+export function getAllAvailableTools({ includeSubagents = true, readOnlyMode = false } = {}) {
+  let base = includeSubagents
     ? CORE_TOOL_DEFINITIONS
     : CORE_TOOL_DEFINITIONS.filter((t) => t.name !== 'spawn_subagent');
+  if (readOnlyMode) {
+    base = base.filter((t) => !APPROVAL_REQUIRED_TOOLS.has(t.name));
+  }
   const mcp = getAllConnectedMcpTools().map((m) => ({
     name: m.qualifiedName,
     description: m.description,
@@ -269,7 +278,14 @@ export function getAllAvailableTools({ includeSubagents = true } = {}) {
 }
 
 export async function executeTool(name, args = {}, context = {}) {
-  const { convId, onSteps, onArtifact, onSubagent } = context;
+  const { convId, messageId, readOnlyMode, onSteps, onArtifact, onSubagent, onCheckpoint } = context;
+
+  // Enforce read-only modes (Plan / Review / Ask)
+  if (readOnlyMode && APPROVAL_REQUIRED_TOOLS.has(name)) {
+    throw new Error(
+      `Tool "${name}" is blocked in read-only mode. Switch mode to Code or Debug to modify files or run commands.`
+    );
+  }
 
   // Dynamic MCP tool dispatch
   if (name.startsWith('mcp__')) {
@@ -320,6 +336,13 @@ export async function executeTool(name, args = {}, context = {}) {
     case 'write_file': {
       const full = safeWorkspacePath(args.path);
       const existed = fs.existsSync(full);
+      const cp = recordCheckpoint({
+        convId,
+        messageId,
+        relPath: args.path,
+        action: existed ? 'updated' : 'created',
+      });
+      if (cp) onCheckpoint?.(cp);
       fs.mkdirSync(path.dirname(full), { recursive: true });
       fs.writeFileSync(full, String(args.content ?? ''), 'utf8');
       return {
@@ -327,6 +350,7 @@ export async function executeTool(name, args = {}, context = {}) {
         path: args.path,
         action: existed ? 'updated' : 'created',
         bytes: Buffer.byteLength(String(args.content ?? ''), 'utf8'),
+        checkpointId: cp?.id || null,
       };
     }
 
@@ -337,12 +361,20 @@ export async function executeTool(name, args = {}, context = {}) {
       if (!orig.includes(args.target)) {
         throw new Error(`Target substring not found in ${args.path}`);
       }
+      const cp = recordCheckpoint({
+        convId,
+        messageId,
+        relPath: args.path,
+        action: 'replaced',
+      });
+      if (cp) onCheckpoint?.(cp);
       const next = orig.replace(args.target, args.replacement);
       fs.writeFileSync(full, next, 'utf8');
       return {
         ok: true,
         path: args.path,
         action: 'replaced',
+        checkpointId: cp?.id || null,
       };
     }
 

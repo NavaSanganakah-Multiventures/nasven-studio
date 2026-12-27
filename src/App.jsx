@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Bot,
   FolderGit2,
   Menu,
   MessageSquare,
@@ -16,6 +17,7 @@ import {
 import { apiJson, streamChat } from './lib/api.js';
 import ChatView from './components/ChatView.jsx';
 import AuxPane from './components/AuxPane.jsx';
+import AgentsView from './components/AgentsView.jsx';
 import PluginsView from './components/PluginsView.jsx';
 import SkillsView from './components/SkillsView.jsx';
 import RulesHooksView from './components/RulesHooksView.jsx';
@@ -38,8 +40,11 @@ export default function App() {
     provider: 'demo',
     model: 'demo-smart-agent',
     permissionMode: 'ask',
+    activeMode: 'code',
+    activeAgent: 'builtin',
     workspaceDir: './sample-workspace',
   });
+  const [modes, setModes] = useState([]);
   const [customizations, setCustomizations] = useState({
     plugins: [],
     skills: [],
@@ -95,16 +100,18 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
-        const [b, s, cust, list] = await Promise.all([
+        const [b, s, cust, list, m] = await Promise.all([
           apiJson('/api/brand'),
           apiJson('/api/settings'),
           apiJson('/api/customizations'),
           apiJson('/api/conversations'),
+          apiJson('/api/modes'),
         ]);
         setBrand(b);
         setSettings(s);
         setCustomizations(cust);
         setConvList(list);
+        setModes(m.modes || []);
         if (list.length > 0) {
           const full = await apiJson(`/api/conversations/${list[0].id}`);
           setActiveConv(full);
@@ -229,6 +236,16 @@ export default function App() {
               return { ...prev, subagents: list };
             });
             setAuxTab('subagents');
+          } else if (event === 'assistant_delta') {
+            setActiveConv((prev) => {
+              if (!prev) return prev;
+              const msgs = prev.messages.map((m) =>
+                m.id === data.messageId ? { ...m, content: (m.content || '') + data.delta } : m
+              );
+              return { ...prev, messages: msgs };
+            });
+          } else if (event === 'checkpoint_created') {
+            showToast(`Checkpoint saved: ${data.checkpoint.path}`);
           } else if (event === 'hook_event') {
             refreshCustomizations();
           } else if (event === 'done' && data.conversation) {
@@ -279,8 +296,34 @@ export default function App() {
     showToast(`Permission mode: ${next === 'ask' ? 'Ask before writes/commands' : 'Full Auto'}`);
   };
 
+  const handleModeChange = async (nextMode) => {
+    try {
+      const updated = await apiJson('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ activeMode: nextMode }),
+      });
+      setSettings(updated);
+      showToast(`Mode: ${nextMode}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleUndo = async () => {
+    if (!activeConv) return;
+    try {
+      const res = await apiJson(`/api/conversations/${activeConv.id}/undo`, { method: 'POST' });
+      if (res.ok) showToast(`Undid ${res.path} (${res.action})`);
+      else showToast(res.message || 'Nothing to undo');
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
   const handleSlashNavigate = (cmd) => {
     if (cmd === '/new') handleNewConversation();
+    else if (cmd === '/undo') handleUndo();
+    else if (cmd === '/agents') setPage('agents');
     else if (cmd === '/plugins') setPage('plugins');
     else if (cmd === '/skills') setPage('skills');
     else if (cmd === '/rules') setPage('rules');
@@ -325,6 +368,16 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`nav-item ${page === 'agents' ? 'active' : ''}`}
+            onClick={() => setPage('agents')}
+          >
+            <Bot size={15} /> Agents
+            {settings.activeAgent && settings.activeAgent !== 'builtin' && (
+              <span className="nav-badge">{settings.activeAgent}</span>
+            )}
+          </button>
+          <button
+            type="button"
             className={`nav-item ${page === 'plugins' ? 'active' : ''}`}
             onClick={() => setPage('plugins')}
           >
@@ -344,7 +397,7 @@ export default function App() {
             className={`nav-item ${page === 'rules' ? 'active' : ''}`}
             onClick={() => setPage('rules')}
           >
-            <ScrollText size={15} /> Rules & Hooks
+            <ScrollText size={15} /> Rules &amp; Hooks
             <span className="nav-badge">{customizations.rules.length}</span>
           </button>
           <button
@@ -362,7 +415,7 @@ export default function App() {
             className={`nav-item ${page === 'settings' ? 'active' : ''}`}
             onClick={() => setPage('settings')}
           >
-            <Palette size={15} /> Settings & Brand
+            <Palette size={15} /> Settings &amp; Brand
           </button>
         </nav>
 
@@ -393,9 +446,17 @@ export default function App() {
         </div>
 
         <div className="sidebar-footer">
-          <span className={`status-dot ${settings.provider === 'demo' ? 'warn' : 'on'}`} />
+          <span
+            className={`status-dot ${
+              settings.activeAgent !== 'builtin' || settings.provider !== 'demo' ? 'on' : 'warn'
+            }`}
+          />
           <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {settings.provider === 'demo' ? 'Local Demo Mode' : `${settings.provider} · ${settings.model}`}
+            {settings.activeAgent && settings.activeAgent !== 'builtin'
+              ? `Agent CLI: ${settings.activeAgent}`
+              : settings.provider === 'demo'
+                ? 'Local Demo Mode'
+                : `${settings.provider} · ${settings.model}`}
           </span>
         </div>
       </aside>
@@ -415,15 +476,17 @@ export default function App() {
           <div className="topbar-title">
             {page === 'workspace'
               ? activeConv?.title || brand.appName
-              : page === 'plugins'
-                ? 'Plugins Manager'
-                : page === 'skills'
-                  ? 'Skills Library'
-                  : page === 'rules'
-                    ? 'Rules & Hooks'
-                    : page === 'mcp'
-                      ? 'MCP Servers'
-                      : 'Settings & Brand'}
+              : page === 'agents'
+                ? 'External Agents (ACP / CLI)'
+                : page === 'plugins'
+                  ? 'Plugins & Extensions'
+                  : page === 'skills'
+                    ? 'Skills Library'
+                    : page === 'rules'
+                      ? 'Rules & Hooks'
+                      : page === 'mcp'
+                        ? 'MCP Servers'
+                        : 'Settings & Brand'}
           </div>
 
           <div className="topbar-spacer" />
@@ -460,6 +523,8 @@ export default function App() {
             <ChatView
               brand={brand}
               settings={settings}
+              modes={modes}
+              onModeChange={handleModeChange}
               conversation={activeConv}
               isRunning={isRunning}
               onSend={handleSend}
@@ -478,6 +543,13 @@ export default function App() {
               />
             )}
           </div>
+        ) : page === 'agents' ? (
+          <AgentsView
+            settings={settings}
+            onSettingsSaved={(s) => setSettings(s)}
+            onRefreshCustomizations={refreshCustomizations}
+            onToast={showToast}
+          />
         ) : page === 'plugins' ? (
           <PluginsView
             customizations={customizations}

@@ -21,7 +21,9 @@ import { renderSafeMarkdown } from '../lib/markdown.js';
 
 const SLASH_COMMANDS = [
   { cmd: '/new', desc: 'Start a fresh conversation' },
-  { cmd: '/plugins', desc: 'Open Plugins manager' },
+  { cmd: '/undo', desc: 'Undo the latest file edit checkpoint' },
+  { cmd: '/agents', desc: 'Connect OpenCode, Gemini CLI, Cline & Kilo Code' },
+  { cmd: '/plugins', desc: 'Open Plugins & Extension Installer' },
   { cmd: '/skills', desc: 'Open Skills (SKILL.md) manager' },
   { cmd: '/rules', desc: 'Open Rules & Hooks manager' },
   { cmd: '/mcp', desc: 'Open MCP Servers manager' },
@@ -125,6 +127,8 @@ function ThinkingBlock({ thinking }) {
 export default function ChatView({
   brand,
   settings,
+  modes = [],
+  onModeChange,
   conversation,
   isRunning,
   onSend,
@@ -202,6 +206,13 @@ export default function ChatView({
     },
   ];
 
+  const activeAgentLabel =
+    settings.activeAgent && settings.activeAgent !== 'builtin'
+      ? `CLI: ${settings.activeAgent}`
+      : settings.provider === 'demo'
+        ? 'Local Demo Agent'
+        : `${settings.provider}: ${settings.model}`;
+
   return (
     <div className="chat-column">
       <div className="chat-stream">
@@ -239,6 +250,7 @@ export default function ChatView({
                     <span className="msg-avatar">{brand.logoMark || 'N'}</span>
                     <strong style={{ color: 'var(--text-primary)' }}>{brand.shortName || brand.appName}</strong>
                     {m.model && <span className="mono">{m.model}</span>}
+                    {m.mode && <span className="pill" style={{ padding: '1px 7px', fontSize: 10.5 }}>{m.mode}</span>}
                   </div>
                   <ThinkingBlock thinking={m.thinking} />
                   {(m.toolCalls || []).map((tc) => (
@@ -292,7 +304,7 @@ export default function ChatView({
               ref={inputRef}
               id="chat-composer-input"
               className="composer-input"
-              placeholder={`Message ${brand.appName}... (Type / for commands, Enter to send)`}
+              placeholder={`Message ${brand.appName}... (Type / for commands, /undo to revert edits)`}
               value={input}
               onChange={handleChange}
               onKeyDown={handleKeyDown}
@@ -300,12 +312,27 @@ export default function ChatView({
             />
             <div className="composer-bar">
               <div className="composer-hints">
+                {modes.length > 0 && (
+                  <select
+                    aria-label="Agent mode"
+                    className="pill pill-btn"
+                    style={{ background: 'var(--bg-elevated)', padding: '3px 8px' }}
+                    value={settings.activeMode || 'code'}
+                    onChange={(e) => onModeChange?.(e.target.value)}
+                  >
+                    {modes.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.badge})
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <span className="pill">
                   <Bot size={11} />
-                  {settings.provider === 'demo' ? 'Local Demo Agent' : `${settings.provider}: ${settings.model}`}
+                  {activeAgentLabel}
                 </span>
                 <span className="pill">
-                  {skills.filter((s) => s.enabled).length} skills ready
+                  {skills.filter((s) => s.enabled).length} skills
                 </span>
               </div>
               {isRunning ? (

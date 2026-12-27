@@ -22,6 +22,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
   const [selectedArtId, setSelectedArtId] = useState(null);
   const [wsFiles, setWsFiles] = useState({ workspace: '', files: [] });
   const [diffInfo, setDiffInfo] = useState({ isGitRepo: false, status: [], diff: '' });
+  const [checkpoints, setCheckpoints] = useState([]);
   const [cmdInput, setCmdInput] = useState('');
   const [termLogs, setTermLogs] = useState([]);
   const [termBusy, setTermBusy] = useState(false);
@@ -38,12 +39,28 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
 
   const loadFiles = async () => {
     try {
-      const [f, d] = await Promise.all([
+      const reqs = [
         apiJson('/api/workspace/files'),
         apiJson('/api/workspace/diff'),
-      ]);
+      ];
+      if (conversation?.id) reqs.push(apiJson(`/api/conversations/${conversation.id}/checkpoints`));
+      const [f, d, cp] = await Promise.all(reqs);
       setWsFiles(f);
       setDiffInfo(d);
+      if (cp) setCheckpoints(cp.checkpoints || []);
+    } catch (err) {
+      onToast?.(err.message);
+    }
+  };
+
+  const handleRestoreCheckpoint = async (cpId) => {
+    if (!conversation?.id) return;
+    try {
+      const res = await apiJson(`/api/conversations/${conversation.id}/checkpoints/${cpId}/restore`, {
+        method: 'POST',
+      });
+      onToast?.(`Undo: ${res.path} (${res.action})`);
+      loadFiles();
     } catch (err) {
       onToast?.(err.message);
     }
@@ -51,7 +68,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
 
   useEffect(() => {
     if (activeTab === 'files') loadFiles();
-  }, [activeTab]);
+  }, [activeTab, conversation?.id]);
 
   const runTerminal = async (e) => {
     e.preventDefault();
@@ -205,6 +222,30 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                 <RefreshCw size={13} />
               </button>
             </div>
+            {checkpoints.length > 0 && (
+              <div className="panel-card" style={{ padding: 10 }}>
+                <strong style={{ fontSize: 12 }}>Checkpoints &amp; Undo</strong>
+                {checkpoints.slice(0, 8).map((cp) => (
+                  <div key={cp.id} className="file-row" style={{ justifyContent: 'space-between' }}>
+                    <span className="mono" style={{ fontSize: 11, opacity: cp.restored ? 0.55 : 1 }}>
+                      {cp.path} ({cp.action})
+                    </span>
+                    {cp.restored ? (
+                      <span className="pill" style={{ fontSize: 10 }}>Reverted</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '2px 7px', fontSize: 11 }}
+                        onClick={() => handleRestoreCheckpoint(cp.id)}
+                      >
+                        Undo
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             {diffInfo.isGitRepo && diffInfo.status.length > 0 && (
               <div className="panel-card" style={{ padding: 10 }}>
                 <strong style={{ fontSize: 12 }}>Git Status</strong>

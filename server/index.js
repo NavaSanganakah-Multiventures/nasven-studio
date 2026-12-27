@@ -2,12 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
+import { detectExternalAgents } from './acpClient.js';
 import {
   buildSystemPrompt,
   resolveApproval,
   runAgentTurn,
   stopRun,
 } from './agent.js';
+import {
+  listCheckpoints,
+  restoreCheckpoint,
+  undoLatestCheckpoint,
+} from './checkpoints.js';
 import {
   createPlugin,
   createSkill,
@@ -25,12 +31,23 @@ import {
   updateSkillFile,
 } from './customizations.js';
 import {
+  importLocalMcpConfigs,
+  installFromGitHubUrl,
+  installFromLocalFolder,
+} from './installer.js';
+import {
   callMcpTool,
   connectMcpServer,
   disconnectAllMcpServers,
   disconnectMcpServer,
   getMcpStatuses,
 } from './mcpClient.js';
+import { getModes, saveModes } from './modes.js';
+import {
+  fetchProviderModels,
+  listProviderPresets,
+  testProviderConnection,
+} from './providers.js';
 import {
   ROOT_DIR,
   clearHookEvents,
@@ -41,6 +58,7 @@ import {
   getConversations,
   getHookEvents,
   getSettingsPublic,
+  getSettingsRaw,
   resolveWorkspaceDir,
   saveBrand,
   saveSettings,
@@ -313,6 +331,115 @@ app.post('/api/mcp/:name/call', async (req, res) => {
     res.json({ ok: true, result });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+/* ---------------- PROVIDERS, MODES & MODELS ---------------- */
+app.get('/api/providers', (_req, res) => {
+  res.json({ presets: listProviderPresets() });
+});
+
+app.post('/api/providers/:id/test', async (req, res) => {
+  try {
+    const raw = getSettingsRaw();
+    const merged = {
+      ...raw,
+      provider: req.params.id,
+      model: req.body?.model || raw.model,
+      baseUrl: req.body?.baseUrl ?? raw.baseUrl,
+      ollamaUrl: req.body?.ollamaUrl ?? raw.ollamaUrl,
+      providerBaseUrls: {
+        ...(raw.providerBaseUrls || {}),
+        ...(req.body?.baseUrl ? { [req.params.id]: req.body.baseUrl } : {}),
+      },
+      apiKeys: {
+        ...(raw.apiKeys || {}),
+        ...(req.body?.apiKey ? { [req.params.id === 'lmstudio' ? 'custom' : req.params.id]: req.body.apiKey } : {}),
+      },
+    };
+    const result = await testProviderConnection(merged, req.params.id);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, message: err.message });
+  }
+});
+
+app.get('/api/providers/:id/models', async (_req, res) => {
+  try {
+    const result = await fetchProviderModels(getSettingsRaw(), _req.params.id);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message, models: [] });
+  }
+});
+
+app.get('/api/modes', (_req, res) => {
+  res.json({ modes: getModes() });
+});
+
+app.put('/api/modes', (req, res) => {
+  try {
+    res.json({ modes: saveModes(req.body?.modes) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+/* ---------------- EXTERNAL AGENTS (ACP / CLI BRIDGE) ---------------- */
+app.get('/api/agents', async (_req, res) => {
+  try {
+    const agents = await detectExternalAgents();
+    res.json({ agents, activeAgent: getSettingsRaw().activeAgent || 'builtin' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/* ---------------- EXTENSION INSTALLER & IMPORTER ---------------- */
+app.post('/api/extensions/install-github', async (req, res) => {
+  try {
+    const result = await installFromGitHubUrl(req.body?.url);
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/extensions/install-local', (req, res) => {
+  try {
+    const result = installFromLocalFolder(req.body?.folderPath);
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/extensions/import-mcp', (_req, res) => {
+  try {
+    res.json(importLocalMcpConfigs());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/* ---------------- CHECKPOINTS & /UNDO ---------------- */
+app.get('/api/conversations/:id/checkpoints', (req, res) => {
+  res.json({ checkpoints: listCheckpoints(req.params.id) });
+});
+
+app.post('/api/conversations/:id/checkpoints/:cpId/restore', (req, res) => {
+  try {
+    res.json(restoreCheckpoint(req.params.id, req.params.cpId));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/conversations/:id/undo', (req, res) => {
+  try {
+    res.json(undoLatestCheckpoint(req.params.id));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 

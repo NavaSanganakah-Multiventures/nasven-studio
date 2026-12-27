@@ -9,6 +9,9 @@ on:
 permissions:
   contents: write
 
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -23,6 +26,14 @@ jobs:
 
       - name: Install dependencies
         run: npm install
+
+      - name: Verify server and Electron syntax
+        run: |
+          node --check electron/main.cjs
+          node --check electron/preload.cjs
+          Get-ChildItem server/*.js | ForEach-Object { node --check $_.FullName }
+          node --check extensions/hooks/log-audit.mjs
+          node --check extensions/mcp/system-info-mcp.mjs
 
       - name: Build Windows Desktop Installer & Portable EXE
         run: npm run dist:win -- --publish never

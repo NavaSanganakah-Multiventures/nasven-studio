@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
+import { runExternalAgentTurn, stopExternalAgent } from './acpClient.js';
 import { discoverAll, runLifecycleHooks } from './customizations.js';
 import { callLLM } from './llm.js';
 import { getAllConnectedMcpTools } from './mcpClient.js';
+import { getMode } from './modes.js';
 import {
   getBrand,
   getConversation,
@@ -11,9 +13,7 @@ import {
 } from './store.js';
 import { APPROVAL_REQUIRED_TOOLS, executeTool, getAllAvailableTools } from './tools.js';
 
-// Active runs for aborting
 const activeRuns = new Map();
-// Pending user approvals keyed by approvalId
 const pendingApprovals = new Map();
 
 export function resolveApproval(approvalId, approved) {
@@ -25,6 +25,7 @@ export function resolveApproval(approvalId, approved) {
 }
 
 export function stopRun(convId) {
+  stopExternalAgent(convId);
   const controller = activeRuns.get(convId);
   if (!controller) return false;
   controller.abort();
@@ -34,6 +35,8 @@ export function stopRun(convId) {
 
 export function buildSystemPrompt() {
   const brand = getBrand();
+  const settings = getSettingsRaw();
+  const mode = getMode(settings.activeMode);
   const discovered = discoverAll();
   const wsDir = resolveWorkspaceDir();
   const mcpTools = getAllConnectedMcpTools();
@@ -49,7 +52,8 @@ export function buildSystemPrompt() {
 
   const sections = [
     persona,
-    `## Environment\n- Brand Name: ${brand.appName}\n- Active Workspace: ${wsDir}\n- Custom Config Dir: ${brand.configDirName || '.myagent'}`,
+    `## Active Mode: ${mode.name} (${mode.readOnly ? 'Read-Only' : 'Read/Write'})\n${mode.instructions}`,
+    `## Environment\n- Brand Name: ${brand.appName}\n- Active Workspace: ${wsDir}\n- Custom Config Dir: ${brand.configDirName || '.nasven'}`,
   ];
 
   if (alwaysOnRules.length) {
@@ -132,15 +136,14 @@ function waitForApproval(approvalId, signal) {
 
 export async function runAgentTurn({ convId, userMessage, sendEvent }) {
   const settings = getSettingsRaw();
+  const mode = getMode(settings.activeMode);
   const conv = getConversation(convId);
   if (!conv) throw new Error('Conversation not found');
 
-  // Abort any prior run on the same conversation
   stopRun(convId);
   const controller = new AbortController();
   activeRuns.set(convId, controller);
 
-  // Append user message
   const userMsgObj = {
     id: crypto.randomUUID(),
     role: 'user',
@@ -148,7 +151,6 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
     createdAt: new Date().toISOString(),
   };
 
-  // Auto-title first message
   const newTitle =
     conv.messages.length === 0
       ? userMessage.slice(0, 48).trim() + (userMessage.length > 48 ? '…' : '')
@@ -162,16 +164,96 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
 
   sendEvent('user_message', { message: userMsgObj, title: newTitle });
 
-  // Run on_user_message hooks
   await runLifecycleHooks('on_user_message', { convId, text: userMessage }, (evt) => {
     sendEvent('hook_event', evt);
   });
 
+  // External Agent Bridge routing (OpenCode / Gemini CLI / Cline / Kilo Code)
+  const activeAgent = settings.activeAgent || 'builtin';
+  if (activeAgent !== 'builtin') {
+    const assistantMsg = {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      content: '',
+      thinking: '',
+      toolCalls: [],
+      createdAt: new Date().toISOString(),
+      provider: `agent:${activeAgent}`,
+      model: activeAgent,
+    };
+    updateConversation(convId, (c) => ({ ...c, messages: [...c.messages, assistantMsg] }));
+    sendEvent('assistant_message', { message: assistantMsg });
+
+    try {
+      const promptWithMode = mode.readOnly
+        ? `[Mode: ${mode.name} — Read-Only, do not modify files]\n\n${userMessage}`
+        : userMessage;
+
+      const extRes = await runExternalAgentTurn({
+        convId,
+        agentId: activeAgent,
+        prompt: promptWithMode,
+        cwd: resolveWorkspaceDir(),
+        onText: (chunk) => {
+          assistantMsg.content += chunk;
+          sendEvent('assistant_delta', { messageId: assistantMsg.id, delta: chunk });
+        },
+        onThought: (chunk) => {
+          assistantMsg.thinking += chunk;
+          sendEvent('thinking', { messageId: assistantMsg.id, thinking: assistantMsg.thinking });
+        },
+        onToolEvent: (evt) => {
+          const tc = {
+            id: evt.toolCallId || crypto.randomUUID(),
+            name: evt.title || evt.name || evt.toolName || 'external_tool',
+            args: evt.rawInput || evt.args || {},
+            status: evt.status === 'failed' ? 'error' : 'done',
+            result: evt.rawOutput || evt.output || evt.content || evt,
+          };
+          assistantMsg.toolCalls.push(tc);
+          sendEvent('tool_result', { messageId: assistantMsg.id, toolCall: tc });
+        },
+        signal: controller.signal,
+      });
+
+      const finalText = extRes.text || assistantMsg.content;
+      updateConversation(convId, (c) => ({
+        ...c,
+        messages: c.messages.map((m) =>
+          m.id === assistantMsg.id
+            ? { ...m, content: finalText, thinking: assistantMsg.thinking, toolCalls: assistantMsg.toolCalls }
+            : m
+        ),
+      }));
+      sendEvent('done', { conversation: getConversation(convId) });
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        sendEvent('stopped', { reason: 'Cancelled by user' });
+      } else {
+        updateConversation(convId, (c) => ({
+          ...c,
+          messages: c.messages.map((m) =>
+            m.id === assistantMsg.id
+              ? { ...m, content: `⚠️ **External agent error (\`${activeAgent}\`):**\n\n${err.message}` }
+              : m
+          ),
+        }));
+        sendEvent('error', { message: err.message });
+      }
+    } finally {
+      activeRuns.delete(convId);
+    }
+    return;
+  }
+
+  // Built-in Nasven Agent Loop
   const systemPrompt = buildSystemPrompt();
-  const tools = getAllAvailableTools({ includeSubagents: settings.enableSubagents !== false });
+  const tools = getAllAvailableTools({
+    includeSubagents: settings.enableSubagents !== false,
+    readOnlyMode: Boolean(mode.readOnly),
+  });
   const maxSteps = Math.max(1, Math.min(20, Number(settings.maxSteps) || 12));
 
-  // Working LLM message history
   const updatedConv = getConversation(convId);
   const llmMessages = buildConversationMessagesForLLM(updatedConv);
 
@@ -201,6 +283,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
         createdAt: new Date().toISOString(),
         provider: settings.provider,
         model: settings.model,
+        mode: mode.id,
       };
 
       if (assistantMsg.thinking) {
@@ -210,7 +293,6 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
         sendEvent('assistant_text', { messageId: assistantMsg.id, content: assistantMsg.content });
       }
 
-      // Persist assistant shell message before running tools
       updateConversation(convId, (c) => ({
         ...c,
         messages: [...c.messages, assistantMsg],
@@ -218,11 +300,8 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
       sendEvent('assistant_message', { message: assistantMsg });
 
       const toolCalls = response.toolCalls || [];
-      if (toolCalls.length === 0) {
-        break;
-      }
+      if (toolCalls.length === 0) break;
 
-      // Record assistant turn for next LLM call
       llmMessages.push({
         role: 'assistant',
         content: assistantMsg.content,
@@ -240,14 +319,12 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
           startedAt: new Date().toISOString(),
         };
 
-        // Pre-tool hook
         await runLifecycleHooks('pre_tool_use', { convId, tool: tc.name, args: tc.args }, (evt) => {
           sendEvent('hook_event', evt);
         });
 
-        // Permission check
         const needsApproval =
-          settings.permissionMode === 'ask' && APPROVAL_REQUIRED_TOOLS.has(tc.name);
+          !mode.readOnly && settings.permissionMode === 'ask' && APPROVAL_REQUIRED_TOOLS.has(tc.name);
 
         let approved = true;
         if (needsApproval) {
@@ -273,6 +350,8 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
           try {
             const result = await executeTool(tc.name, tc.args || {}, {
               convId,
+              messageId: assistantMsg.id,
+              readOnlyMode: Boolean(mode.readOnly),
               onSteps: (steps) => {
                 updateConversation(convId, (c) => ({ ...c, steps }));
                 sendEvent('steps_update', { steps });
@@ -283,6 +362,9 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
                   artifacts: [artifact, ...(c.artifacts || [])],
                 }));
                 sendEvent('artifact_created', { artifact });
+              },
+              onCheckpoint: (checkpoint) => {
+                sendEvent('checkpoint_created', { checkpoint });
               },
               onSubagent: (sub) => {
                 updateConversation(convId, (c) => {
@@ -295,6 +377,22 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
                 sendEvent('subagent_update', { subagent: sub });
               },
               runSubagent: async (sub, files) => {
+                // Delegate directly to external agent CLI (opencode/gemini/cline/kilo) if requested
+                const targetAgent = tc.args?.agent;
+                if (targetAgent && targetAgent !== 'builtin') {
+                  try {
+                    const ext = await runExternalAgentTurn({
+                      convId: `${convId}-sub-${sub.id}`,
+                      agentId: targetAgent,
+                      prompt: sub.task,
+                      cwd: resolveWorkspaceDir(),
+                      signal: controller.signal,
+                    });
+                    return ext.text;
+                  } catch (extErr) {
+                    return `Could not delegate to ${targetAgent}: ${extErr.message}`;
+                  }
+                }
                 if (settings.provider === 'demo') {
                   const preview = files.slice(0, 12).map((f) => f.path).join(', ');
                   return `Completed focused check for "${sub.task}". Scanned ${files.length} workspace items (${preview || 'none'}). Structure is clean and ready for modular extensions.`;
@@ -324,7 +422,6 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
           }
         }
 
-        // Persist tool result inside assistant message
         updateConversation(convId, (c) => {
           const msgs = c.messages.map((m) => {
             if (m.id !== assistantMsg.id) return m;
@@ -335,7 +432,6 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
 
         sendEvent('tool_result', { messageId: assistantMsg.id, toolCall: callRecord });
 
-        // Post-tool hook
         await runLifecycleHooks(
           'post_tool_use',
           { convId, tool: tc.name, status: callRecord.status, durationMs: callRecord.durationMs },

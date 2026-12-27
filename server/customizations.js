@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { exec } from 'node:child_process';
 import {
@@ -78,13 +79,31 @@ export function parseFrontmatter(content) {
 
 function getConfigRoots() {
   const brand = getBrand();
+  const settings = getSettingsRaw();
+  const ext = settings.externalDiscovery || {};
   const wsDir = resolveWorkspaceDir();
-  const customDirName = brand.configDirName || '.myagent';
+  const home = os.homedir();
+  const customDirName = brand.configDirName || '.nasven';
   const roots = [
     { label: 'workspace', path: path.join(wsDir, customDirName), priority: 1 },
     { label: 'workspace-agents', path: path.join(wsDir, '.agents'), priority: 2 },
-    { label: 'builtin', path: EXTENSIONS_DIR, priority: 3 },
   ];
+  if (ext.opencode !== false) {
+    roots.push({ label: 'opencode-ws', path: path.join(wsDir, '.opencode'), priority: 3 });
+    roots.push({ label: 'opencode-global', path: path.join(home, '.config', 'opencode'), priority: 5 });
+  }
+  if (ext.gemini !== false) {
+    roots.push({ label: 'gemini-ws', path: path.join(wsDir, '.gemini'), priority: 3 });
+  }
+  if (ext.kilocode !== false) {
+    roots.push({ label: 'kilocode-ws', path: path.join(wsDir, '.kilocode'), priority: 3 });
+    roots.push({ label: 'kilo-ws', path: path.join(wsDir, '.kilo'), priority: 3 });
+  }
+  if (ext.cline !== false) {
+    roots.push({ label: 'cline-ws', path: path.join(wsDir, '.cline'), priority: 3 });
+  }
+  roots.push({ label: 'builtin', path: EXTENSIONS_DIR, priority: 4 });
+
   // Deduplicate if customDirName === '.agents'
   const seen = new Set();
   return roots.filter((r) => {
@@ -287,10 +306,12 @@ export function discoverAll() {
     }
   }
 
-  // 6. Top-level workspace AGENTS.md / GEMINI.md
-  for (const filename of ['AGENTS.md', 'GEMINI.md']) {
+  // 6. Top-level workspace AGENTS.md / GEMINI.md / .clinerules
+  const rootRuleFiles = ['AGENTS.md', 'GEMINI.md'];
+  if ((settings.externalDiscovery || {}).cline !== false) rootRuleFiles.push('.clinerules');
+  for (const filename of rootRuleFiles) {
     const fPath = path.join(wsDir, filename);
-    if (fs.existsSync(fPath)) {
+    if (fs.existsSync(fPath) && fs.statSync(fPath).isFile()) {
       const real = path.resolve(fPath);
       const raw = readTextSafe(fPath);
       const { meta, body } = parseFrontmatter(raw);
@@ -303,7 +324,7 @@ export function discoverAll() {
         body,
         raw,
         path: real,
-        source: 'workspace-root',
+        source: filename === '.clinerules' ? 'cline-ws' : 'workspace-root',
         plugin: null,
       });
     }

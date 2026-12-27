@@ -6,16 +6,16 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ---
 
-## Features
+## Features (v1.1.0)
 
 - **White-Label Branding (`config/brand.json` & live UI editor)**: Rename the app, change logo monogram, tagline, accent color, dark/light theme, custom config folder name (default `.nasven`), and agent persona live.
-- **Modular Plugin System (`plugin.json`)**: Bundle skills, rules, hooks, and MCP server configs together; toggle or create plugins directly from the UI.
-- **Progressive Skills (`SKILL.md`)**: Only names & descriptions load into context until the agent calls `lookup_skill`.
-- **Rules & Lifecycle Hooks (`AGENTS.md`, `rules/*.md`, `hooks.json`)**: Always-on & model-decision rules, plus cross-platform Node/shell lifecycle hooks (`on_user_message`, `pre_tool_use`, `post_tool_use`) with live event log.
-- **Real MCP Client (`mcp_config.json`)**: Live stdio and HTTP JSON-RPC 2.0 client (includes built-in `system-info` stdio MCP server for instant testing).
-- **Subagents, Artifacts & Interactive Approvals**: Delegate tasks to specialist subagents, preview HTML/Markdown artifacts live, inspect workspace files/diffs, run workspace shell commands, and Approve/Reject writes & commands in Ask Mode.
-- **Multi-Provider LLM Engine**: **Local Demo Mode** (zero API key needed), **Google Gemini**, **OpenAI** (+ compatible Groq/OpenRouter/vLLM), **Anthropic Claude**, and **Ollama**.
-- **Native Desktop Integration (Electron)**: Embedded local backend, native `File → Choose Workspace Folder…` (`Ctrl+O`) dialog, `Browse…` button in Settings, and automatic writable `userData` persistence on Windows.
+- **10+ LLM Provider & Gateway Presets**: **Google Gemini API**, **Kilo AI Gateway** (`https://ai-gateway.kilo.ai/api/v1`), **OpenCode**, **OpenRouter**, **Groq**, **OpenAI**, **Anthropic Claude**, **Ollama**, **LM Studio**, Custom OpenAI-compatible, and **Local Demo Mode** — with live **Test & Fetch Models**.
+- **External Agents Hub (ACP / CLI Bridge)**: Auto-detects and connects **OpenCode CLI** (`opencode acp`), **Gemini CLI** (`stream-json`), **Cline CLI** (`--acp`), and **Kilo Code CLI** as your primary chat engine or subagent delegate!
+- **Universal Plugin & Extension Installer**: Install `plugin.json`, **Gemini CLI** (`gemini-extension.json`), or shared **`SKILL.md`** bundles directly from a **GitHub URL (ZIP — no git needed on Windows)** or a local folder, plus 1-click **Import Local MCPs** from Gemini CLI / Cline / OpenCode / Kilo Code.
+- **Cross-Tool Discovery**: Automatically shares skills & rules from `.nasven/`, `.agents/`, `.opencode/`, `.gemini/`, `.kilocode/`, and `.clinerules` (toggleable in **Agents** tab).
+- **Agent Modes (`Code`, `Plan`, `Debug`, `Review`, `Ask`)**: Enforce read-only safety in Plan/Review/Ask modes right from the composer toolbar.
+- **File Checkpoints & `/undo`**: Every agent file edit saves a snapshot — revert anytime via `/undo` or the **Files** panel.
+- **Real MCP Client (`mcp_config.json`)**, **Subagents**, **Artifacts** (live HTML/Markdown preview), **Lifecycle Hooks**, and **Interactive Approvals**.
 
 ---
 
@@ -23,8 +23,8 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ### Option 1 — Download Ready `.exe` Installer (Recommended)
 The **Build Desktop App (Windows)** GitHub Actions workflow automatically builds both:
-- `Nasven Studio-1.0.0-x64-Setup.exe` (Windows Installer)
-- `Nasven Studio-1.0.0-x64-Portable.exe` (No-install Portable App)
+- `Nasven Studio-1.1.0-x64-Setup.exe` (Windows Installer)
+- `Nasven Studio-1.1.0-x64-Portable.exe` (No-install Portable App)
 
 Download from **[Releases](https://github.com/NavaSanganakah-Multiventures/nasven-studio/releases)** or **Actions → latest workflow run → Artifacts → `windows-desktop-app`**.
 

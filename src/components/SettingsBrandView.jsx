@@ -1,27 +1,36 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, Moon, Palette, Save, Server, Sun } from 'lucide-react';
+import { CheckCircle2, Eye, Moon, Palette, PlugZap, RefreshCw, Save, Server, Sun } from 'lucide-react';
 import { apiJson } from '../lib/api.js';
 
 const ACCENT_SWATCHES = ['#2ea08f', '#2f81f7', '#0ea5e9', '#10b981', '#d97706', '#e11d48'];
 
-const PROVIDER_MODELS = {
-  demo: ['demo-smart-agent'],
-  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'],
-  openai: ['gpt-4o-mini', 'gpt-4o', 'o4-mini'],
-  anthropic: ['claude-3-7-sonnet-latest', 'claude-3-5-sonnet-latest'],
-  ollama: ['llama3.1', 'qwen2.5-coder', 'deepseek-r1'],
-  custom: ['custom-model'],
-};
-
 export default function SettingsBrandView({ brand, settings, onBrandSaved, onSettingsSaved, onToast }) {
   const [brandForm, setBrandForm] = useState(brand);
   const [cfg, setCfg] = useState(settings);
-  const [keyInputs, setKeyInputs] = useState({ gemini: '', openai: '', anthropic: '', custom: '' });
+  const [presets, setPresets] = useState([]);
+  const [keyInputs, setKeyInputs] = useState({});
+  const [liveModels, setLiveModels] = useState([]);
+  const [testMsg, setTestMsg] = useState(null);
+  const [testing, setTesting] = useState(false);
   const [promptPreview, setPromptPreview] = useState('');
   const [showPrompt, setShowPrompt] = useState(false);
 
   useEffect(() => setBrandForm(brand), [brand]);
   useEffect(() => setCfg(settings), [settings]);
+
+  useEffect(() => {
+    apiJson('/api/providers')
+      .then((d) => setPresets(d.presets || []))
+      .catch(() => {});
+  }, []);
+
+  const activePreset = presets.find((p) => p.id === cfg.provider) || {
+    id: cfg.provider || 'demo',
+    label: cfg.provider || 'Local Demo Mode',
+    protocol: 'demo',
+    suggestedModels: ['demo-smart-agent'],
+    defaultBaseUrl: '',
+  };
 
   const handleSaveBrand = async (e) => {
     e.preventDefault();
@@ -44,6 +53,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
         provider: cfg.provider,
         model: cfg.model,
         baseUrl: cfg.baseUrl,
+        providerBaseUrls: cfg.providerBaseUrls || {},
         ollamaUrl: cfg.ollamaUrl,
         temperature: Number(cfg.temperature),
         maxSteps: Number(cfg.maxSteps),
@@ -58,10 +68,37 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
         body: JSON.stringify(payload),
       });
       onSettingsSaved(updated);
-      setKeyInputs({ gemini: '', openai: '', anthropic: '', custom: '' });
+      setKeyInputs({});
       onToast?.('Engine settings saved!');
     } catch (err) {
       onToast?.(err.message);
+    }
+  };
+
+  const handleTestProvider = async () => {
+    setTesting(true);
+    setTestMsg(null);
+    try {
+      const slot = activePreset.keySlot;
+      const customBase = cfg.providerBaseUrls?.[cfg.provider] || (cfg.provider === 'custom' ? cfg.baseUrl : '');
+      const res = await apiJson(`/api/providers/${encodeURIComponent(cfg.provider)}/test`, {
+        method: 'POST',
+        body: JSON.stringify({
+          model: cfg.model,
+          baseUrl: customBase,
+          ollamaUrl: cfg.ollamaUrl,
+          apiKey: slot ? keyInputs[slot] || '' : '',
+        }),
+      });
+      setTestMsg(res);
+      if (Array.isArray(res.models) && res.models.length > 0) {
+        setLiveModels(res.models);
+      }
+      onToast?.(res.ok ? res.message || 'Connected!' : `Test failed: ${res.message}`);
+    } catch (err) {
+      setTestMsg({ ok: false, message: err.message });
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -71,26 +108,21 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
     setShowPrompt(true);
   };
 
-  const activeKeyName =
-    cfg.provider === 'gemini'
-      ? 'gemini'
-      : cfg.provider === 'openai'
-        ? 'openai'
-        : cfg.provider === 'anthropic'
-          ? 'anthropic'
-          : cfg.provider === 'custom'
-            ? 'custom'
-            : null;
+  const keySlot = activePreset.keySlot || null;
+  const modelSuggestions = liveModels.length > 0 ? liveModels : activePreset.suggestedModels || [];
+  const showBaseUrlField = activePreset.protocol === 'openai' && cfg.provider !== 'openai';
 
   return (
     <div className="page-scroll">
       <div className="page-container">
         <div className="page-head">
           <div>
-            <h1>Settings & Brand</h1>
+            <h1>Settings &amp; Brand</h1>
             <p>
-              Give this studio your own name, logo, accent color, config directory, and LLM provider.
-              Changes apply live and persist in <code className="mono">config/brand.json</code>.
+              Rebrand live (<code className="mono">config/brand.json</code>) and connect{' '}
+              <strong>Gemini</strong>, <strong>Kilo AI Gateway</strong>, <strong>OpenCode</strong>,{' '}
+              <strong>OpenRouter</strong>, <strong>Groq</strong>, <strong>OpenAI</strong>,{' '}
+              <strong>Anthropic</strong>, or local <strong>Ollama / LM Studio</strong>.
             </p>
           </div>
           <button type="button" className="btn-secondary" onClick={loadPromptPreview}>
@@ -98,6 +130,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
           </button>
         </div>
 
+        {/* White-Label Branding */}
         <form className="panel-card" onSubmit={handleSaveBrand}>
           <div className="panel-card-head">
             <div className="row-gap">
@@ -117,7 +150,6 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 className="input"
                 value={brandForm.appName || ''}
                 onChange={(e) => setBrandForm({ ...brandForm, appName: e.target.value })}
-                placeholder="e.g. Bharat Agent Studio"
               />
             </div>
             <div className="field">
@@ -126,11 +158,10 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 className="input"
                 value={brandForm.shortName || ''}
                 onChange={(e) => setBrandForm({ ...brandForm, shortName: e.target.value })}
-                placeholder="e.g. BharatAI"
               />
             </div>
             <div className="field">
-              <label>Logo Monogram / Symbol (1-2 chars)</label>
+              <label>Logo Monogram / Symbol</label>
               <input
                 className="input mono"
                 maxLength={3}
@@ -142,7 +173,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
               <label>Workspace Config Folder Name</label>
               <input
                 className="input mono"
-                value={brandForm.configDirName || '.myagent'}
+                value={brandForm.configDirName || '.nasven'}
                 onChange={(e) => setBrandForm({ ...brandForm, configDirName: e.target.value })}
               />
             </div>
@@ -152,22 +183,6 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 className="input"
                 value={brandForm.tagline || ''}
                 onChange={(e) => setBrandForm({ ...brandForm, tagline: e.target.value })}
-              />
-            </div>
-            <div className="field full">
-              <label>Welcome Headline</label>
-              <input
-                className="input"
-                value={brandForm.welcomeHeadline || ''}
-                onChange={(e) => setBrandForm({ ...brandForm, welcomeHeadline: e.target.value })}
-              />
-            </div>
-            <div className="field full">
-              <label>Welcome Subtitle</label>
-              <input
-                className="input"
-                value={brandForm.welcomeSubtitle || ''}
-                onChange={(e) => setBrandForm({ ...brandForm, welcomeSubtitle: e.target.value })}
               />
             </div>
             <div className="field">
@@ -180,7 +195,6 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                     className={`swatch ${brandForm.accentColor === hex ? 'active' : ''}`}
                     style={{ background: hex }}
                     onClick={() => setBrandForm({ ...brandForm, accentColor: hex })}
-                    title={hex}
                   />
                 ))}
                 <input
@@ -211,10 +225,10 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
               </div>
             </div>
             <div className="field full">
-              <label>Agent Persona (use <code className="mono">{'{appName}'}</code> placeholder)</label>
+              <label>Agent Persona (<code className="mono">{'{appName}'}</code> placeholder supported)</label>
               <textarea
                 className="textarea"
-                style={{ minHeight: 80 }}
+                style={{ minHeight: 74 }}
                 value={brandForm.assistantPersona || ''}
                 onChange={(e) => setBrandForm({ ...brandForm, assistantPersona: e.target.value })}
               />
@@ -222,42 +236,74 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
           </div>
         </form>
 
+        {/* AI Provider & Runtime */}
         <form className="panel-card" onSubmit={handleSaveSettings}>
           <div className="panel-card-head">
             <div className="row-gap">
               <Server size={16} color="var(--accent)" />
-              <h3>AI Provider & Runtime</h3>
+              <h3>AI Provider &amp; Gateway Presets</h3>
             </div>
-            <button type="submit" className="btn-primary auto">
-              <Save size={13} /> Save Settings
-            </button>
+            <div className="row-gap">
+              <button type="button" className="btn-secondary" onClick={handleTestProvider} disabled={testing}>
+                {testing ? <RefreshCw size={13} className="spin" /> : <PlugZap size={13} />}
+                Test &amp; Fetch Models
+              </button>
+              <button type="submit" className="btn-primary auto">
+                <Save size={13} /> Save Settings
+              </button>
+            </div>
           </div>
+
+          {activePreset.note && (
+            <p style={{ fontSize: 12.5 }}>
+              {activePreset.note}{' '}
+              {activePreset.docsUrl && (
+                <a href={activePreset.docsUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>
+                  Get Key / Docs ↗
+                </a>
+              )}
+            </p>
+          )}
+
+          {testMsg && (
+            <div className={`pill ${testMsg.ok ? 'success' : 'danger'}`} style={{ width: 'fit-content' }}>
+              {testMsg.ok && <CheckCircle2 size={12} />}
+              {testMsg.message}
+              {testMsg.latencyMs !== undefined && ` (${testMsg.latencyMs}ms)`}
+            </div>
+          )}
 
           <div className="form-grid">
             <div className="field">
-              <label>LLM Provider</label>
+              <label>Provider Preset</label>
               <select
                 className="select"
                 value={cfg.provider || 'demo'}
                 onChange={(e) => {
-                  const nextProv = e.target.value;
+                  const nextId = e.target.value;
+                  const found = presets.find((p) => p.id === nextId);
+                  setLiveModels([]);
+                  setTestMsg(null);
                   setCfg({
                     ...cfg,
-                    provider: nextProv,
-                    model: PROVIDER_MODELS[nextProv]?.[0] || cfg.model,
+                    provider: nextId,
+                    model: found?.defaultModel || cfg.model,
                   });
                 }}
               >
-                <option value="demo">Local Demo Mode (No API key needed)</option>
-                <option value="gemini">Google Gemini API</option>
-                <option value="openai">OpenAI API</option>
-                <option value="anthropic">Anthropic Claude API</option>
-                <option value="ollama">Ollama (Local Models)</option>
-                <option value="custom">Custom OpenAI-Compatible (Groq / OpenRouter / vLLM)</option>
+                {presets.length > 0 ? (
+                  presets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))
+                ) : (
+                  <option value="demo">Local Demo Mode</option>
+                )}
               </select>
             </div>
             <div className="field">
-              <label>Model Name</label>
+              <label>Model ID ({modelSuggestions.length} suggestions)</label>
               <input
                 className="input mono"
                 list="model-suggestions"
@@ -265,40 +311,49 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 onChange={(e) => setCfg({ ...cfg, model: e.target.value })}
               />
               <datalist id="model-suggestions">
-                {(PROVIDER_MODELS[cfg.provider] || []).map((m) => (
+                {modelSuggestions.map((m) => (
                   <option key={m} value={m} />
                 ))}
               </datalist>
             </div>
 
-            {activeKeyName && (
+            {keySlot && (
               <div className="field full">
                 <label>
-                  {activeKeyName.toUpperCase()} API Key{' '}
-                  {settings.apiKeyStatus?.[activeKeyName]?.hasKey && (
+                  {activePreset.label} API Key{' '}
+                  {settings.apiKeyStatus?.[keySlot]?.hasKey && (
                     <span className="pill success" style={{ marginLeft: 6 }}>
-                      Saved (•••{settings.apiKeyStatus[activeKeyName].last4})
+                      Saved (•••{settings.apiKeyStatus[keySlot].last4})
                     </span>
                   )}
                 </label>
                 <input
                   type="password"
                   className="input mono"
-                  placeholder="Enter new key to save locally in config/settings.json (never exposed to frontend)"
-                  value={keyInputs[activeKeyName] || ''}
-                  onChange={(e) => setKeyInputs({ ...keyInputs, [activeKeyName]: e.target.value })}
+                  placeholder="Stored locally on server only (never returned to browser)"
+                  value={keyInputs[keySlot] || ''}
+                  onChange={(e) => setKeyInputs({ ...keyInputs, [keySlot]: e.target.value })}
                 />
               </div>
             )}
 
-            {cfg.provider === 'custom' && (
+            {showBaseUrlField && (
               <div className="field full">
-                <label>Custom Base URL</label>
+                <label>Base URL (OpenAI-Compatible Endpoint)</label>
                 <input
                   className="input mono"
-                  placeholder="https://openrouter.ai/api/v1"
-                  value={cfg.baseUrl || ''}
-                  onChange={(e) => setCfg({ ...cfg, baseUrl: e.target.value })}
+                  placeholder={activePreset.defaultBaseUrl || 'https://api.example.com/v1'}
+                  value={cfg.providerBaseUrls?.[cfg.provider] ?? (cfg.provider === 'custom' ? cfg.baseUrl || '' : activePreset.defaultBaseUrl || '')}
+                  onChange={(e) =>
+                    setCfg({
+                      ...cfg,
+                      providerBaseUrls: {
+                        ...(cfg.providerBaseUrls || {}),
+                        [cfg.provider]: e.target.value,
+                      },
+                      ...(cfg.provider === 'custom' ? { baseUrl: e.target.value } : {}),
+                    })
+                  }
                 />
               </div>
             )}
@@ -329,9 +384,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                     style={{ whiteSpace: 'nowrap' }}
                     onClick={async () => {
                       const picked = await window.desktopAPI.selectFolder();
-                      if (picked) {
-                        setCfg((prev) => ({ ...prev, workspaceDir: picked }));
-                      }
+                      if (picked) setCfg((prev) => ({ ...prev, workspaceDir: picked }));
                     }}
                   >
                     Browse…
@@ -339,6 +392,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 )}
               </div>
             </div>
+
             <div className="field">
               <label>Permission Mode</label>
               <select
@@ -350,6 +404,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 <option value="auto">Full Auto (execute immediately)</option>
               </select>
             </div>
+
             <div className="field">
               <label>Max Agent Steps per Turn</label>
               <input
@@ -361,8 +416,9 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 onChange={(e) => setCfg({ ...cfg, maxSteps: Number(e.target.value) })}
               />
             </div>
+
             <div className="field">
-              <label>Features</label>
+              <label>Runtime Features</label>
               <div className="row-gap" style={{ paddingTop: 6 }}>
                 <label className="row-gap" style={{ fontSize: 12.5, cursor: 'pointer' }}>
                   <input
