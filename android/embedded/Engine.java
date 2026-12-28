@@ -33,7 +33,7 @@ public final class Engine extends Service {
     private void launch(){
         try{
             if(!Arrays.asList(Build.SUPPORTED_ABIS).contains("arm64-v8a"))throw new IOException("This preview requires 64-bit ARM Android.");
-            if(!new File(FILES).getCanonicalFile().equals(getFilesDir().getCanonicalFile()))
+            if(!java.nio.file.Files.isSameFile(getFilesDir().toPath(),new File(FILES).toPath()))
                 throw new IOException("Install in the primary phone profile.");
             File home=new File(FILES,"home");home.mkdirs();
             try(InputStream in=getAssets().open("termux.zip")){Bootstrap.unpack(in,new File(FILES));}
@@ -49,7 +49,8 @@ public final class Engine extends Service {
             Map<String,String> env=pb.environment();
             env.put("HOME",home.getPath());env.put("PREFIX",USR);env.put("SHELL",USR+"/bin/bash");
             env.put("PATH",USR+"/bin:/system/bin");env.put("TMPDIR",USR+"/tmp");
-            env.put("TERMUX_VERSION","0.118.3");env.put("TERMUX_APP_PACKAGE_MANAGER","apt");
+            env.put("ANDROID__BUILD_VERSION_SDK",Integer.toString(Build.VERSION.SDK_INT));
+            env.put("TERMUX_APP_PACKAGE_MANAGER","apt");
             env.put("TERMUX_MAIN_PACKAGE_FORMAT","debian");env.put("TERMUX_APP__PACKAGE_NAME","app.nasven");
             env.put("LANG","en_US.UTF-8");env.put("TERM","xterm-256color");
             env.put("NASVEN_ASSETS",assets.getPath());env.put("LD_LIBRARY_PATH",USR+"/lib");

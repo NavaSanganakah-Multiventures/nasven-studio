@@ -4,13 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
-import { isInsideAllowedRoot, parseFrontmatter } from '../server/customizations.js';
-import { startServer, stopAllServices } from '../server/index.js';
-import { buildGeminiContents } from '../server/llm.js';
-import { getMode, getModes } from '../server/modes.js';
-import { getProviderPreset, listProviderPresets } from '../server/providers.js';
-import { getBrand, saveBrand } from '../server/store.js';
-import { executeTool, parseMcpToolName, previewWriteDiff } from '../server/tools.js';
+// Isolate the sample workspace before loading the store and server.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nasven-core-'));
+process.env.AGENT_STUDIO_DATA_DIR = root;
+const sample = path.join(root, 'sample-workspace');
+const { isInsideAllowedRoot, parseFrontmatter } = await import('../server/customizations.js');
+const { startServer, stopAllServices } = await import('../server/index.js');
+const { buildGeminiContents } = await import('../server/llm.js');
+const { getMode, getModes } = await import('../server/modes.js');
+const { getProviderPreset, listProviderPresets } = await import('../server/providers.js');
+const { getBrand, saveBrand } = await import('../server/store.js');
+const { executeTool, parseMcpToolName, previewWriteDiff } = await import('../server/tools.js');
 
 let server;
 let baseUrl;
@@ -24,6 +28,7 @@ before(async () => {
 after(() => {
   stopAllServices();
   server?.close();
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 describe('Security path containment', () => {
@@ -83,7 +88,7 @@ describe('v1.4.0 hardening & previews', () => {
 
   it('previews write diffs without touching disk (pre-approval preview)', () => {
     const fname = `nasven-preview-${Date.now()}.txt`;
-    const full = path.join('./sample-workspace', fname);
+    const full = path.join(sample, fname);
     fs.writeFileSync(full, 'a=1\nb=2\n', 'utf8');
     try {
       const rep = previewWriteDiff('replace_in_file', { path: fname, target: 'a=1', replacement: 'a=9' });
@@ -101,7 +106,7 @@ describe('v1.4.0 hardening & previews', () => {
 
   it('rejects read_file for files over 1 MB instead of dumping them into context', async () => {
     const fname = `nasven-big-${Date.now()}.txt`;
-    const full = path.join('./sample-workspace', fname);
+    const full = path.join(sample, fname);
     fs.writeFileSync(full, Buffer.alloc(1024 * 1024 + 16, 120));
     try {
       await assert.rejects(() => executeTool('read_file', { path: fname }), /too large/i);
@@ -164,11 +169,11 @@ describe('HTTP API security & core flows', () => {
 
       const undo1 = await (await fetch(`${baseUrl}/api/conversations/${conv.id}/undo`, { method: 'POST' })).json();
       assert.equal(undo1.action, 'restored');
-      assert.equal(fs.readFileSync(path.join('./sample-workspace', testFile), 'utf8'), 'v1');
+      assert.equal(fs.readFileSync(path.join(sample, testFile), 'utf8'), 'v1');
 
       const undo2 = await (await fetch(`${baseUrl}/api/conversations/${conv.id}/undo`, { method: 'POST' })).json();
       assert.equal(undo2.action, 'removed_created_file');
-      assert.equal(fs.existsSync(path.join('./sample-workspace', testFile)), false);
+      assert.equal(fs.existsSync(path.join(sample, testFile)), false);
     } finally {
       await fetch(`${baseUrl}/api/conversations/${conv.id}`, { method: 'DELETE' });
     }
@@ -260,14 +265,14 @@ describe('HTTP API security & core flows', () => {
       assert.ok(mr.diff.includes('+const b = 20;'));
 
       await executeTool('delete_file', { path: fname }, { convId: conv.id });
-      assert.equal(fs.existsSync(path.join('./sample-workspace', fname)), false);
+      assert.equal(fs.existsSync(path.join(sample, fname)), false);
 
       // /undo restores the deleted file!
       const undone = await (await fetch(`${baseUrl}/api/conversations/${conv.id}/undo`, { method: 'POST' })).json();
       assert.equal(undone.action, 'restored');
-      assert.equal(fs.existsSync(path.join('./sample-workspace', fname)), true);
+      assert.equal(fs.existsSync(path.join(sample, fname)), true);
     } finally {
-      try { fs.unlinkSync(path.join('./sample-workspace', fname)); } catch { /* ignore */ }
+      try { fs.unlinkSync(path.join(sample, fname)); } catch { /* ignore */ }
       await fetch(`${baseUrl}/api/conversations/${conv.id}`, { method: 'DELETE' });
     }
   });
@@ -298,9 +303,9 @@ describe('HTTP API security & core flows', () => {
 
       const undone = await (await fetch(`${baseUrl}/api/conversations/${conv.id}/undo`, { method: 'POST' })).json();
       assert.equal(undone.action, 'restored');
-      assert.equal(fs.readFileSync(path.join('./sample-workspace', testFile), 'utf8'), 'editor-v1');
+      assert.equal(fs.readFileSync(path.join(sample, testFile), 'utf8'), 'editor-v1');
     } finally {
-      try { fs.unlinkSync(path.join('./sample-workspace', testFile)); } catch { /* ignore */ }
+      try { fs.unlinkSync(path.join(sample, testFile)); } catch { /* ignore */ }
       await fetch(`${baseUrl}/api/conversations/${conv.id}`, { method: 'DELETE' });
     }
   });

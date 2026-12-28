@@ -94,3 +94,10 @@ If a built-in agent reaches its bounded turn limit, has unfinished checklist ite
 
 - API keys are stored only inside `config/settings.json` (on Desktop: inside `%APPDATA%\<AppName>\workspace-data\config\settings.json`) and are never sent raw to the renderer.
 - `config/settings.json`, `data/`, and `release/` are excluded via `.gitignore`.
+
+## Agent workbench and mobile preview
+
+- Choose Plan, Implement, Fix or Review to draft a task. Use the plugin tool picker to add a tool. See [coding workflows and private cloud setup](docs/coding-workbench.md).
+- In the desktop app, the **Agent** menu opens the command palette, coding workspace, plugins, skills, MCP and model settings. Run `npm ci`, then `npm run desktop`. With a graphical display, `npm run build && npm run test:desktop` checks a complete demo turn in a disposable Electron profile.
+- [Voice controls](docs/voice-workflow.md) support Hindi and English where browser speech services are available.
+- [Android embedded preview](android/README.md) packages Termux inside Nasven Studio. The separate [Termux installer](docs/termux.md) is also available for browser use.

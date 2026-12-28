@@ -36,13 +36,18 @@ async function startEmbeddedBackend() {
   // Try preferred port 4100, fall back to any free local port if already in use
   try {
     serverHandle = await mod.startServer({ port: 4100, host: '127.0.0.1' });
-  } catch {
+  } catch (err) {
+    if (err.code !== 'EADDRINUSE') throw err;
     serverHandle = await mod.startServer({ port: 0, host: '127.0.0.1' });
   }
   return serverHandle.url;
 }
 
 function buildAppMenu(appName) {
+  const action = (label, name, accelerator) => ({
+    label, accelerator,
+    click: () => mainWindow?.webContents.send('desktop:action', name),
+  });
   const template = [
     {
       label: 'File',
@@ -70,6 +75,21 @@ function buildAppMenu(appName) {
         },
         { type: 'separator' },
         { role: 'quit', label: `Quit ${appName}` },
+      ],
+    },
+    {
+      label: 'Agent',
+      submenu: [
+        action('New task', 'new', 'CmdOrCtrl+N'),
+        action('Command palette', 'palette', 'CmdOrCtrl+K'),
+        { type: 'separator' },
+        action('Coding workspace', 'workspace'),
+        action('External agents', 'agents'),
+        action('Plugins and tools', 'plugins'),
+        action('Skills library', 'skills'),
+        action('MCP servers', 'mcp'),
+        { type: 'separator' },
+        action('Model and settings', 'settings', 'CmdOrCtrl+,'),
       ],
     },
     {
@@ -106,6 +126,7 @@ function createWindow(url, appName) {
   const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1400,
+    show: false,
     height: 900,
     minWidth: 920,
     minHeight: 620,
@@ -121,15 +142,25 @@ function createWindow(url, appName) {
     },
   });
 
-  mainWindow.loadURL(url);
+  const win = mainWindow;
+  win.once('ready-to-show', () => win.show());
+  win.loadURL(url).catch(err => {
+    if (!win.isDestroyed()) {
+      dialog.showErrorBox('Workspace unavailable', err.message);
+      win.close();
+    }
+  });
 
   // Open external links in default OS browser
   mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-    if (targetUrl.startsWith('http://127.0.0.1') || targetUrl.startsWith('http://localhost')) {
-      return { action: 'allow' };
+    if (URL.canParse(targetUrl) && ['https:', 'http:'].includes(new URL(targetUrl).protocol)) {
+      void shell.openExternal(targetUrl);
     }
-    shell.openExternal(targetUrl);
     return { action: 'deny' };
+  });
+
+  win.webContents.on('will-navigate', (event, target) => {
+    if (!URL.canParse(target) || new URL(target).origin !== new URL(url).origin) event.preventDefault();
   });
 
   mainWindow.on('closed', () => {

@@ -64,8 +64,8 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
         cancel();
         if (!text) return;
         const prompt = voicePrompt(text, enabled.some(s => s.name === skill) ? skill : '');
-        if (auto && !input.trim() && !draft.current.trim()) submit(prompt);
-        else setInput(old => [old.trim(), prompt].filter(Boolean).join(' '));
+        if (auto && !input.trim() && !draft.current.trim() && submit(prompt) !== false) return;
+        setInput(old => [old.trim(), prompt].filter(Boolean).join(' '));
       };
       r.onerror = e => {
         if (mic.current === r) show('Microphone: ' + e.error + '. Check permissions or type instead.');

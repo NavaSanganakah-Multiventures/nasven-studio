@@ -17,7 +17,8 @@
     "desktop": "vite build && electron .",
     "dist:win": "vite build && electron-builder --win",
     "dist:mac": "vite build && electron-builder --mac",
-    "dist:linux": "vite build && electron-builder --linux"
+    "dist:linux": "vite build && electron-builder --linux",
+    "test:desktop": "electron scripts/desktop-smoke.cjs"
   },
   "dependencies": {
     "cors": "^2.8.5",
@@ -88,7 +89,10 @@
     },
     "linux": {
       "icon": "build/icon.png",
-      "target": ["AppImage"]
+      "target": ["AppImage"],
+      "category": "Development",
+      "syncDesktopName": true
     }
-  }
+  },
+  "desktopName": "nasven-studio.desktop"
 }

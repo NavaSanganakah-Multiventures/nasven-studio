@@ -33,7 +33,8 @@ public final class Studio extends Activity {
         super.onCreate(state);
         getWindow().setStatusBarColor(0xff101727);getWindow().setNavigationBarColor(0xff101727);
         screen();
-        if(!Engine.endpoint.isEmpty())pending=true;
+        if(Engine.working)pending=true;
+        else if(new java.io.File(getFilesDir(),"home/.studio-v3/ready").isFile()) launch.performClick();
     }
     private void screen(){
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff101727);

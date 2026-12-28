@@ -256,6 +256,15 @@ export default function App() {
   }, [showToast]);
 
   const handleNewConversation = useCallback(() => withConversationNavigation(createNewConversation), [withConversationNavigation, createNewConversation]);
+  useEffect(() => window.desktopAPI?.onAction?.(action => {
+    if (action === 'new') handleNewConversation();
+    else if (action === 'palette') setPaletteOpen(true);
+    else if (['workspace', 'agents', 'plugins', 'skills', 'mcp', 'settings'].includes(action)) {
+      setPaletteOpen(false);
+      setPage(action);
+    }
+  }), [handleNewConversation]);
+
   const handleOpenConversation = useCallback(id => withConversationNavigation(() => loadConversation(id)), [withConversationNavigation, loadConversation]);
 
   const handleDeleteConversation = async (e, id) => {

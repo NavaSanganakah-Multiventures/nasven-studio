@@ -1,6 +1,6 @@
 """Prepare the official Android 7+ ARM64 Termux bootstrap for Nasven."""
 from zipfile import ZipFile, ZIP_DEFLATED
-import hashlib,sys,re
+import hashlib,sys
 from pathlib import PurePosixPath
 source,dest=sys.argv[1:]
 expected='92cdf1e22687cf116b5d8faac6748c47afc3ebd29ec3d7e8c7502a107aa46554'
