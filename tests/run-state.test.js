@@ -32,3 +32,12 @@ test('stream updates belong only to their originating conversation', () => {
   assert.equal(updateRunConversation(second, run, update), second);
   assert.equal(updateRunConversation(null, run, update), null);
 });
+
+test('invalid or missing run arguments safely preserve the prior conversation', () => {
+  const previous = { id: 'first', messages: [] };
+  const update = () => assert.fail('invalid update must not run');
+  assert.equal(updateRunConversation(previous, null, update), previous);
+  assert.equal(updateRunConversation(previous, {}, update), previous);
+  assert.equal(updateRunConversation(previous, { conversationId: 'first' }, null), previous);
+  assert.equal(updateRunConversation(null, null, update), null);
+});

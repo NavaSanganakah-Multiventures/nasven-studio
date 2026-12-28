@@ -336,9 +336,16 @@ describe('HTTP API security & core flows', () => {
     const deadline = Date.now() + 5000;
     let check;
     do {
-      check = await (await fetch(`${baseUrl}/api/tasks/${started.task.id}`)).json();
+      const remaining = Math.max(1, deadline - Date.now());
+      const response = await fetch(`${baseUrl}/api/tasks/${started.task.id}`, {
+        signal: AbortSignal.timeout(Math.min(1000, remaining)),
+      }).catch(err => assert.fail(`Background task poll request failed: ${err.message}`));
+      assert.ok(response.ok, `Background task poll returned HTTP ${response.status}`);
+      check = await response.json().catch(err => assert.fail(`Background task poll returned invalid JSON: ${err.message}`));
+      assert.ok(check?.task, 'Background task poll response must include the task');
+      assert.equal(typeof check.task.output, 'string', 'Background task output must be a string');
       if (/bg-ok/.test(check.task.output) || check.task.status === 'failed') break;
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => setTimeout(resolve, Math.min(50, Math.max(0, deadline - Date.now()))));
     } while (Date.now() < deadline);
     assert.match(check.task.output, /bg-ok/);
   });

@@ -18,5 +18,5 @@ export function beginTurn(runRef, navigationRef, workspaceSwitchingRef, conversa
 }
 
 export function updateRunConversation(previous, run, update) {
-  return previous?.id === run.conversationId ? update(previous) : previous;
+  return previous && run?.conversationId && previous.id === run.conversationId && typeof update === 'function' ? update(previous) : previous;
 }
