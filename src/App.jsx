@@ -752,7 +752,7 @@ export default function App() {
 
           <div className="topbar-spacer" />
           <button type="button" className="workbench-command icon-btn" onClick={() => setPaletteOpen(true)}
-            aria-label="Open command palette" title="Command palette (Ctrl+K)">
+            aria-label="Search commands (open command palette)" title="Command palette (Ctrl+K)">
             <Search size={15} aria-hidden="true" /><span>Search commands</span><kbd className="kbd">Ctrl+K</kbd>
           </button>
 

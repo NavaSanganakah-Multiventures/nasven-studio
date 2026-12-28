@@ -183,7 +183,7 @@
 .studio-workbench .status-spacer { min-width: 4px; }
 
 @media (min-width: 1081px) {
-  .studio-workbench .review-expanded .aux-pane { flex: 1 1 58%; width: auto; min-width: 0; }
+  .studio-workbench .review-expanded .aux-pane { flex: 1 1 58%; width: auto; min-width: 0; max-width: none; }
   .studio-workbench .review-expanded .chat-column { flex: 0 1 42%; min-width: 290px; }
   .studio-workbench .review-expanded .editor-wrap .editor-box,
   .studio-workbench .review-expanded .editor-gutter {
