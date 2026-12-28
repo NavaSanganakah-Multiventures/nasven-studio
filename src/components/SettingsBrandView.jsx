@@ -15,7 +15,8 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
   const [liveModels, setLiveModels] = useState([]);
   const [testMsg, setTestMsg] = useState(null);
   const [testing, setTesting] = useState(false);
-  const testEpoch = useRef(createRequestEpoch());
+  const testEpoch = useRef(null);
+  if (testEpoch.current === null) testEpoch.current = createRequestEpoch();
   const [promptPreview, setPromptPreview] = useState('');
   const [showPrompt, setShowPrompt] = useState(false);
 
