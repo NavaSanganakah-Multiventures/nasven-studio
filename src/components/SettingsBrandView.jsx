@@ -20,7 +20,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
   useEffect(() => setBrandForm(brand), [brand]);
   useEffect(() => {
     setCfg(settings);
-    setFallbackError('');
+    setFallbackError(settings.fallbackRoutesInvalid ? 'Stored fallback configuration is invalid and was disabled. Re-enter routes to enable it.' : '');
     setFallbackText((settings.fallbackRoutes || []).map(r => r.provider + ':' + r.model).join('\n'));
   }, [settings]);
 
@@ -55,8 +55,10 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     setFallbackError('');
+    const routingEnabled = cfg.provider !== 'demo' && cfg.fallbackEnabled === true;
     let fallbackRoutes;
     try {
+      if (routingEnabled) {
       const lines = fallbackText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
       if (lines.length > 5) throw new Error('Specify at most five fallback routes.');
       fallbackRoutes = lines.map(line => {
@@ -68,6 +70,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
         }
         return { provider, model };
       });
+      }
     } catch (err) {
       setFallbackError(err.message);
       return;
@@ -78,8 +81,8 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
         model: cfg.model,
         baseUrl: cfg.baseUrl,
         providerBaseUrls: cfg.providerBaseUrls || {},
-        fallbackEnabled: cfg.fallbackEnabled === true,
-        fallbackRoutes,
+        fallbackEnabled: routingEnabled,
+        ...(routingEnabled ? { fallbackRoutes } : {}),
         ollamaUrl: cfg.ollamaUrl,
         temperature: Number(cfg.temperature),
         maxSteps: Number(cfg.maxSteps),
@@ -405,13 +408,14 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
 
             <div className="field full">
               <label htmlFor="enable-fallback">
-                <input id="enable-fallback" type="checkbox" checked={cfg.fallbackEnabled === true}
-                  onChange={e => setCfg({ ...cfg, fallbackEnabled: e.target.checked })} />
+                <input id="enable-fallback" type="checkbox" checked={cfg.provider !== 'demo' && cfg.fallbackEnabled === true} disabled={cfg.provider === 'demo'}
+                  onChange={e => { setCfg({ ...cfg, fallbackEnabled: e.target.checked }); if (!e.target.checked) setFallbackError(''); }} />
                 {' '}Automatic model fallback (built-in agent)
               </label>
+              {cfg.provider === 'demo' && <small>Local Demo Mode never calls another provider. Choose a real provider to enable fallback.</small>}
               <p id="fallback-consent" className="routing-help">Opt in to send conversation and workspace context to your listed providers if the current model is unavailable or rate-limited. Configure only providers you trust and models whose billing you have checked.</p>
               <label htmlFor="fallback-routes">Fallback order (one provider:model per line; up to 5)</label>
-              <textarea id="fallback-routes" className="textarea mono" rows={5}
+              <textarea id="fallback-routes" className="textarea mono" rows={5} disabled={cfg.provider === 'demo' || !cfg.fallbackEnabled}
                 aria-invalid={Boolean(fallbackError)} aria-describedby={fallbackError ? "fallback-consent fallback-help fallback-error" : "fallback-consent fallback-help"}
                 value={fallbackText} onChange={e => { setFallbackText(e.target.value); setFallbackError(''); }}
                 placeholder={'kilo:kilo-auto/free\ncloudflare:dynamic/my-route\nollama:qwen2.5-coder'} />

@@ -6,7 +6,7 @@ import {
   resolveProviderBaseUrl,
   validateCloudflareBaseUrl,
 } from './providers.js';
-import { createRoutingState, ProviderHttpError, runWithFallback } from './routing.js';
+import { createRoutingState, providerHttpError, runWithFallback } from './routing.js';
 
 /**
  * Multi-provider LLM adapter using native fetch (zero external SDK lock-in).
@@ -146,7 +146,7 @@ async function callGemini({ settings, systemPrompt, messages, tools, signal }) {
   });
 
   if (!res.ok) {
-    throw new ProviderHttpError('Gemini', res.status);
+    throw await providerHttpError('Gemini', res);
   }
 
   const data = await res.json();
@@ -234,6 +234,7 @@ async function callOpenAI({ settings, systemPrompt, messages, tools, signal, pro
 
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) {
+    // Cloudflare's native fetch example explicitly uses this authenticated gateway header.
     if (providerId === 'cloudflare') headers['cf-aig-authorization'] = `Bearer ${apiKey}`;
     else headers.Authorization = `Bearer ${apiKey}`;
   }
@@ -251,7 +252,7 @@ async function callOpenAI({ settings, systemPrompt, messages, tools, signal, pro
   });
 
   if (!res.ok) {
-    throw new ProviderHttpError(preset.label, res.status);
+    throw await providerHttpError(preset.label, res);
   }
 
   const data = await res.json();
@@ -335,7 +336,7 @@ async function callAnthropic({ settings, systemPrompt, messages, tools, signal }
   });
 
   if (!res.ok) {
-    throw new ProviderHttpError('Anthropic', res.status);
+    throw await providerHttpError('Anthropic', res);
   }
 
   const data = await res.json();
@@ -389,7 +390,7 @@ async function callOllama({ settings, systemPrompt, messages, tools, signal }) {
   });
 
   if (!res.ok) {
-    throw new ProviderHttpError('Ollama', res.status);
+    throw await providerHttpError('Ollama', res);
   }
 
   const data = await res.json();

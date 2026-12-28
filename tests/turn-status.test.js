@@ -10,7 +10,7 @@ import { startStep, finishStep, closePendingActivity, settleCompletedTurn, hookA
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nasven-turn-status-'));
 process.env.AGENT_STUDIO_DATA_DIR = root;
 const { runAgentTurn, stopRun } = await import('../server/agent.js');
-const { createConversation, getConversation, saveSettings, updateConversation } = await import('../server/store.js');
+const { createConversation, getConversation, getSettingsRaw, saveSettings, updateConversation } = await import('../server/store.js');
 const originalFetch = globalThis.fetch;
 after(() => { globalThis.fetch = originalFetch; fs.rmSync(root, { recursive: true, force: true }); });
 
@@ -169,4 +169,18 @@ test('built-in subagent shares current turn fallback route without retrying exha
     globalThis.fetch = originalFetch;
     saveSettings({ fallbackEnabled: false, fallbackRoutes: [] });
   }
+});
+
+test('legacy invalid fallback configuration fails closed and permits saving other settings', () => {
+  const file = path.join(root, 'config', 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ provider: 'custom', model: 'fixture', fallbackEnabled: true,
+    fallbackRoutes: [{provider: 'unknown', model: 'fixture'}] }));
+  const raw = getSettingsRaw();
+  assert.equal(raw.fallbackEnabled, false);
+  assert.deepEqual(raw.fallbackRoutes, []);
+  assert.equal(raw.fallbackRoutesInvalid, true);
+  const updated = saveSettings({ temperature: 0.4 });
+  assert.equal(updated.temperature, 0.4);
+  assert.equal(updated.fallbackEnabled, false);
+  assert.equal(updated.fallbackRoutesInvalid, false);
 });

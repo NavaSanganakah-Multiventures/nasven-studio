@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createRoutingState, normalizeFallbackRoutes, ProviderHttpError, runWithFallback } from '../server/routing.js';
+import { createRoutingState, normalizeFallbackRoutes, ProviderHttpError, providerHttpError, readFallbackConfig, runWithFallback } from '../server/routing.js';
 import { callLLM } from '../server/llm.js';
 import { validateCloudflareBaseUrl } from '../server/providers.js';
 
@@ -74,4 +74,21 @@ test('Cloudflare uses the authenticated compatibility endpoint and reports actua
     assert.equal(result.route.actualModel, 'served-model');
     assert.equal(result.route.actualProvider, 'provider-name');
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('invalid stored route configuration disables fallback instead of blocking primary or an unrelated save', () => {
+  const invalid = { ...settings, fallbackRoutes: [{ provider: 'unknown', model: 'x' }] };
+  assert.deepEqual(readFallbackConfig(invalid), { enabled: false, routes: [], invalid: true });
+  assert.deepEqual(createRoutingState(invalid).routes, [{ provider: 'openai', model: 'primary' }]);
+});
+
+test('provider errors retain safe code and retry-after, not arbitrary upstream text', async () => {
+  const error = await providerHttpError('Fixture', new Response(JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'private fixture' } }), {
+    status: 429, headers: { 'Retry-After': '30' },
+  }));
+  assert.equal(error.reason, 'Rate limit or quota reached');
+  assert.equal(error.code, 'rate_limit_exceeded');
+  assert.equal(error.retryAfter, '30s');
+  assert.doesNotMatch(error.message, /private fixture/);
+  assert.match(error.message, /429.*rate_limit_exceeded/);
 });
