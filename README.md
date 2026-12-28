@@ -6,7 +6,11 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ---
 
-## Features (v1.4.0)
+## Features (v1.5.0)
+
+- **Focused Workspace**: workspace overview, conversation navigation and search, with accessibility improvements.
+- **Agent Turn Reliability**: incomplete turns are reported explicitly and Activity steps settle consistently.
+- **Updated Desktop Runtime**: Electron and desktop packaging dependencies updated.
 
 - **Vedic Science UI/UX**: Cosmic-indigo void + saffron/yantra-gold identity (subtle mandala dot-grid backdrop, serif display headings, Devanagari accent) with warm-ivory Light mode and a deeper Vedic theme — switchable in **Settings & Brand**, fully white-label via CSS tokens. Includes a **Command Palette (`Ctrl+K`)**, VS Code-style **Status Bar**, live **Activity Timeline**, **Mission Control** progress, onboarding checklist, and keyboard shortcuts (`Ctrl+B/J/N`, `?` help).
 - **Pre-Approval Diff Preview**: In Ask permission mode, write/delete tools now show the *exact* unified diff before you approve — no more blind approvals.
@@ -28,8 +32,8 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ### Option 1 — Download Ready `.exe` Installer (Recommended)
 The **Build Desktop App (Windows)** GitHub Actions workflow automatically runs tests and builds both:
-- `Nasven Studio-1.4.0-x64-Setup.exe` (Windows Installer)
-- `Nasven Studio-1.4.0-x64-Portable.exe` (No-install Portable App)
+- `Nasven Studio-1.5.0-x64-Setup.exe` (Windows Installer)
+- `Nasven Studio-1.5.0-x64-Portable.exe` (No-install Portable App)
 
 Download from **[Releases](https://github.com/NavaSanganakah-Multiventures/nasven-studio/releases)** or **Actions → latest workflow run → Artifacts → `windows-desktop-app`**.
 
