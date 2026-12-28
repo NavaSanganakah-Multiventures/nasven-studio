@@ -47,6 +47,9 @@ test('12th tool step reports incomplete, preserves results and unfinished checkl
   assert.equal(result.calls, 12);
   assert.equal(result.events.filter(e => e.event === 'step_finished').length, 12);
   assert.equal(result.events.filter(e => e.event === 'tool_result').length, 12);
+  const storedCalls = result.conversation.messages.flatMap(message => message.toolCalls || []);
+  assert.equal(storedCalls.length, 12);
+  assert.deepEqual(storedCalls, result.events.filter(e => e.event === 'tool_result').map(e => e.data.toolCall));
   assert.deepEqual(terminals(result.events).map(e => [e.event, e.data.reason]), [['incomplete', 'step_limit']]);
   assert.match(result.conversation.messages.at(-1).content, /Turn incomplete.*12-step limit/s);
   assert.match(result.conversation.messages.at(-1).content, /Verify fixture/);
@@ -92,5 +95,6 @@ test('Activity distinguishes failed/incomplete steps and hook results', () => {
   items = startStep(items, 2, entry => ({ id: 2, ...entry }));
   assert.deepEqual(closePendingActivity(items, 'incomplete').map(e => e.status), ['error', 'incomplete']);
   assert.equal(hookActivity({ hookName: 'audit', exitCode: 0, durationMs: 8 }).status, 'done');
+  assert.equal(hookActivity({ hookName: 'audit', exitCode: 0, durationMs: 8 }).detail, '8 ms');
   assert.equal(hookActivity({ hookName: 'audit', exitCode: 1 }).status, 'error');
 });

@@ -511,7 +511,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                     )}
                     <span>
                       <span className="timeline-label">{a.label}</span>
-                      {a.status === 'stopped' || a.status === 'incomplete' ? (
+                      {a.kind !== 'step' && a.kind !== 'status' && (a.status === 'stopped' || a.status === 'incomplete') ? (
                         <span className="timeline-detail" style={{ color: 'var(--accent-gold)' }}> · {a.status}</span>
                       ) : null}
                       {a.detail && <div className="timeline-detail mono">{a.detail}</div>}
