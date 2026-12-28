@@ -175,7 +175,6 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent, continuati
   if (continuationId && (!continuation || (settings.activeAgent || 'builtin') !== 'builtin')) {
     throw new Error('This incomplete turn is no longer available to continue with the built-in agent.');
   }
-  if (continuation) userMessage = 'Continue the unfinished task in this conversation. Use the recorded results; do not repeat completed actions. First check the unfinished checklist, if any. Report a blocker or the final result honestly.';
 
   stopRun(convId);
   const controller = new AbortController();
@@ -331,7 +330,8 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent, continuati
   // Only a checklist explicitly updated in this turn can determine its outcome.
   // Keep earlier conversation checklists intact for the user to reference.
   let turnChecklist = continuation && Array.isArray(continuation.checklist) ? continuation.checklist : null;
-  const directoryFailures = new Map();
+  let directoryFailures = 0;
+  let outsideWorkspaceSeen = false;
   let directoryStop = null;
   try {
     const routingState = createRoutingState(settings);
@@ -544,9 +544,9 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent, continuati
         if (!skipped && tc.name === 'run_command' && callRecord.result?.ok === false) {
           const code = callRecord.result.errorCode;
           if (['WORKSPACE_OUTSIDE', 'DIRECTORY_COMMAND_INVALID', 'DIRECTORY_NOT_FOUND'].includes(code)) {
-            const count = (directoryFailures.get(code) || 0) + 1;
-            directoryFailures.set(code, count);
-            if (count >= 2) directoryStop = code;
+            directoryFailures++;
+            if (code === 'WORKSPACE_OUTSIDE') outsideWorkspaceSeen = true;
+            if (directoryFailures >= 2) directoryStop = outsideWorkspaceSeen ? 'WORKSPACE_OUTSIDE' : code;
           }
         }
 

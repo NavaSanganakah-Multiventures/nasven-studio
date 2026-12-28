@@ -193,7 +193,10 @@ test('explicit Continue task carries the previous incomplete checklist and rejec
     let calls = 0;
     globalThis.fetch = async (_url, options) => {
       const body = JSON.parse(options.body);
-      if (continuationId) assert.match(body.messages[0].content, /Explicit task continuation/);
+      if (continuationId) {
+        assert.match(body.messages[0].content, /Explicit task continuation/);
+        assert.equal(body.messages.filter(m => m.role === 'user').at(-1).content, 'Fixture task');
+      }
       const message = responses[calls++];
       assert.ok(message, 'unexpected model request');
       return new Response(JSON.stringify({ choices: [{ message }] }));
@@ -209,6 +212,7 @@ test('explicit Continue task carries the previous incomplete checklist and rejec
     const second = getConversation(conv.id).messages.at(-1);
     assert.equal(second.continuation.reason, 'pending_tasks');
     assert.equal(second.continuation.checklist[0].status, 'pending');
+    assert.equal(getConversation(conv.id).messages.filter(m => m.role === 'user').at(-1).content, 'Fixture task');
     await assert.rejects(runAgentTurn({convId: conv.id, userMessage: 'Continue', sendEvent() {}, continuationId: first.id}), /no longer available/);
     saveSettings({maxSteps: 2});
     await run([tool('update_steps', {steps: [{title: 'Verify fixture', status: 'done'}]}, 'finish'), {content: 'Fixture verified'}], second.id);
@@ -242,5 +246,26 @@ test('repeated workspace-boundary errors stop before exhausting steps and skip r
     assert.match(conversation.messages.at(-1).content, /Workspace selector/);
     assert.equal(conversation.messages.flatMap(m => m.toolCalls || []).at(-1).result.ok, false);
     assert.match(conversation.messages.flatMap(m => m.toolCalls || []).at(-1).result.error, /Not executed/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test('alternating directory failure codes count together and a wrapped cd does not execute', async () => {
+  saveSettings({provider: 'custom', model: 'stub', baseUrl: 'http://127.0.0.1:4101/v1',
+    fallbackEnabled: false, enableHooks: false, activeAgent: 'builtin', activeMode: 'code', permissionMode: 'auto', maxSteps: 12});
+  const conv = createConversation('Alternating directory fixture'), events = [];
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    assert.ok(calls <= 2);
+    const command = calls === 1 ? 'cd ..' : '(cd missing-fixture && pwd)';
+    return new Response(JSON.stringify({choices: [{message: tool('run_command', {command}, 'directory-' + calls)}]}));
+  };
+  try {
+    await runAgentTurn({convId: conv.id, userMessage: 'Inspect fixture', sendEvent(event, data) { events.push({event, data}); }});
+    assert.equal(calls, 2);
+    assert.equal(terminals(events).at(-1).data.reason, 'blocked_workspace');
+    const results = getConversation(conv.id).messages.flatMap(m => m.toolCalls || []).map(tc => tc.result.errorCode);
+    assert.deepEqual(results, ['WORKSPACE_OUTSIDE', 'DIRECTORY_COMMAND_INVALID']);
   } finally { globalThis.fetch = originalFetch; }
 });

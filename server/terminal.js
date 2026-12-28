@@ -44,6 +44,9 @@ function isInsideWorkspace(targetPath, ws) {
 
 export function parseDirectoryChange(command, platform = process.platform) {
   const value = String(command || '').trim();
+  // A wrapped leading cd is not a single directory-change operation. Reject it
+  // with the same guidance instead of executing an ambiguous compound command.
+  if (/^\(\s*cd(?:\s|$)/i.test(value)) return { error: 'Run cd as a separate command; use the Workspace selector for another project.' };
   if (!/^cd(?:\s|$)/i.test(value)) return null;
   let target = value.slice(2).trim();
   if (platform === 'win32') target = target.replace(/^\/d(?:\s+|$)/i, '').trim();
