@@ -63,6 +63,9 @@ export default function App() {
   });
   const [convList, setConvList] = useState([]);
   const [activeConv, setActiveConv] = useState(null);
+  const [workspaceDraft, setWorkspaceDraft] = useState('');
+  const [switchingWorkspace, setSwitchingWorkspace] = useState(false);
+  const workspaceSwitchingRef = useRef(false);
   const [page, setPage] = useState('workspace');
   const [auxTab, setAuxTab] = useState('overview');
   const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 720);
@@ -177,25 +180,52 @@ export default function App() {
     })();
   }, [showToast]);
 
-  // Listen for native desktop menu "Choose Workspace Folder..." (Ctrl+O)
+  const applyWorkspaceSettings = useCallback(async (updated) => {
+    const oldPath = settings.resolvedWorkspaceDir || settings.workspaceDir;
+    const newPath = updated.resolvedWorkspaceDir || updated.workspaceDir;
+    if (oldPath === newPath) { setSettings(updated); return; }
+    setActiveConv(null);
+    setConvList([]);
+    setConversationQuery('');
+    setActivityLog([]);
+    setRunStatus('');
+    setSettings(updated);
+    const list = await refreshConvList();
+    if (list.length) {
+      await loadConversation(list[0].id);
+    } else {
+      const created = await apiJson('/api/conversations', {
+        method: 'POST', body: JSON.stringify({ title: 'New Conversation' }),
+      });
+      setActiveConv(created);
+      await refreshConvList();
+    }
+    setPage('workspace');
+    await refreshCustomizations();
+  }, [settings.resolvedWorkspaceDir, settings.workspaceDir, refreshConvList, loadConversation, refreshCustomizations]);
+
+  const switchWorkspace = useCallback(async (folderPath) => {
+    if (!folderPath?.trim() || workspaceSwitchingRef.current) return;
+    if (isRunning) { showToast('Stop the current turn before switching workspace.'); return; }
+    workspaceSwitchingRef.current = true;
+    setSwitchingWorkspace(true);
+    try {
+      const updated = await apiJson('/api/settings', { method: 'PUT', body: JSON.stringify({ workspaceDir: folderPath.trim() }) });
+      await applyWorkspaceSettings(updated);
+      setWorkspaceDraft('');
+      showToast('Workspace opened');
+    } catch (err) { showToast(err.message); }
+    finally { workspaceSwitchingRef.current = false; setSwitchingWorkspace(false); }
+  }, [isRunning, applyWorkspaceSettings, showToast]);
+
+  // Native menu and sidebar use the same workspace switch path.
   useEffect(() => {
     if (!window.desktopAPI?.onWorkspaceSelected) return undefined;
-    return window.desktopAPI.onWorkspaceSelected(async (folderPath) => {
-      try {
-        const updated = await apiJson('/api/settings', {
-          method: 'PUT',
-          body: JSON.stringify({ workspaceDir: folderPath }),
-        });
-        setSettings(updated);
-        await refreshCustomizations();
-        showToast(`Workspace switched to ${folderPath}`);
-      } catch (err) {
-        showToast(err.message);
-      }
-    });
-  }, [refreshCustomizations, showToast]);
+    return window.desktopAPI.onWorkspaceSelected(switchWorkspace);
+  }, [switchWorkspace]);
 
   const handleNewConversation = async () => {
+    if (isRunning || workspaceSwitchingRef.current) return;
     const created = await apiJson('/api/conversations', {
       method: 'POST',
       body: JSON.stringify({ title: 'New Conversation' }),
@@ -225,7 +255,7 @@ export default function App() {
   };
 
   const handleSend = async (text) => {
-    if (!activeConv || isRunning) return;
+    if (!activeConv || isRunning || workspaceSwitchingRef.current) return;
     setIsRunning(true);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -530,12 +560,35 @@ export default function App() {
           <FolderGit2 size={18} />
           <div><small>Current workspace</small><strong>{workspaceName}</strong></div>
         </div>
+        <div className="workspace-switcher">
+          <label htmlFor="workspace-select">Saved workspaces</label>
+          <select id="workspace-select" className="select" value={workspacePath} disabled={isRunning || switchingWorkspace}
+            onChange={e => switchWorkspace(e.target.value)}>
+            {(settings.workspaces?.length ? settings.workspaces : [workspacePath]).map(folder => (
+              <option key={folder} value={folder} title={folder}>{folder.split(/[/\\]+/).filter(Boolean).at(-1) || folder} — {folder}</option>
+            ))}
+          </select>
+          <form className="workspace-create" onSubmit={e => { e.preventDefault(); switchWorkspace(workspaceDraft); }}>
+            <label htmlFor="workspace-path">Open or create workspace folder</label>
+            <input id="workspace-path" className="input" value={workspaceDraft} placeholder="Folder path"
+              onChange={e => setWorkspaceDraft(e.target.value)} disabled={isRunning || switchingWorkspace} />
+            <div className="row-gap">
+              <button type="submit" className="btn-secondary" disabled={isRunning || switchingWorkspace || !workspaceDraft.trim()}>Open / create</button>
+              {window.desktopAPI?.selectFolder && <button type="button" className="btn-secondary"
+                disabled={isRunning || switchingWorkspace} onClick={async () => {
+                  const chosen = await window.desktopAPI.selectFolder();
+                  if (chosen) await switchWorkspace(chosen);
+                }}>Browse…</button>}
+            </div>
+          </form>
+        </div>
         <div className="sidebar-action">
           <button
             id="new-conversation-btn"
             type="button"
             className="btn-primary"
             onClick={handleNewConversation}
+            disabled={isRunning || switchingWorkspace}
           >
             <Plus size={15} /> New conversation
           </button>
@@ -556,11 +609,11 @@ export default function App() {
           {visibleConversations.length === 0 && <p className="conversation-empty">{conversationQuery.trim() ? 'No matching conversations' : 'No conversations yet'}</p>}
           {visibleConversations.map((c) => (
             <div key={c.id} className={`conv-item ${activeConv?.id === c.id && page === 'workspace' ? 'active' : ''}`}>
-              <button type="button" className="conv-open" aria-label={`Open conversation ${c.title || 'Untitled'}`} aria-current={activeConv?.id === c.id && page === 'workspace' ? 'true' : undefined} onClick={() => loadConversation(c.id)}>
+              <button type="button" className="conv-open" aria-label={`Open conversation ${c.title || 'Untitled'}`} aria-current={activeConv?.id === c.id && page === 'workspace' ? 'true' : undefined} onClick={() => loadConversation(c.id)} disabled={isRunning || switchingWorkspace}>
                 <MessageSquare size={13} style={{ flexShrink: 0 }} />
                 <span className="conv-title">{c.title || 'Untitled'}</span>
               </button>
-              <button type="button" className="conv-del" aria-label={`Delete conversation ${c.title || 'Untitled'}`} title="Delete conversation" onClick={(e) => handleDeleteConversation(e, c.id)}>
+              <button type="button" className="conv-del" aria-label={`Delete conversation ${c.title || 'Untitled'}`} title="Delete conversation" onClick={(e) => handleDeleteConversation(e, c.id)} disabled={isRunning || switchingWorkspace}>
                 <Trash2 size={12} />
               </button>
             </div>
@@ -725,6 +778,7 @@ export default function App() {
             />
             {auxOpen && (
               <AuxPane
+                key={workspacePath}
                 conversation={activeConv}
                 activeTab={auxTab}
                 setActiveTab={setAuxTab}
@@ -775,9 +829,17 @@ export default function App() {
             brand={brand}
             settings={settings}
             onBrandSaved={(b) => setBrand(b)}
-            onSettingsSaved={(s) => {
-              setSettings(s);
-              refreshCustomizations();
+            onSettingsSaved={async (s) => {
+              if ((settings.resolvedWorkspaceDir || settings.workspaceDir) !== (s.resolvedWorkspaceDir || s.workspaceDir)) {
+                workspaceSwitchingRef.current = true;
+                setSwitchingWorkspace(true);
+                try { await applyWorkspaceSettings(s); }
+                catch (err) { showToast(err.message); }
+                finally { workspaceSwitchingRef.current = false; setSwitchingWorkspace(false); }
+              } else {
+                setSettings(s);
+                refreshCustomizations();
+              }
             }}
             onToast={showToast}
           />

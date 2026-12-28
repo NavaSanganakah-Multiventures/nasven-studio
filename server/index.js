@@ -5,6 +5,7 @@ import cors from 'cors';
 import { detectExternalAgents } from './acpClient.js';
 import {
   buildSystemPrompt,
+  hasActiveAgentTurns,
   resolveApproval,
   runAgentTurn,
   stopRun,
@@ -54,8 +55,9 @@ import {
   createConversation,
   deleteConversation,
   getBrand,
-  getConversation,
-  getConversations,
+  getWorkspaceConversation,
+  getWorkspaceConversations,
+  sameWorkspace,
   getHookEvents,
   getSettingsPublic,
   getSettingsRaw,
@@ -129,6 +131,9 @@ app.get('/api/settings', (_req, res) => {
 
 app.put('/api/settings', (req, res) => {
   try {
+    if (Object.hasOwn(req.body || {}, 'workspaceDir') && hasActiveAgentTurns() && !sameWorkspace(getSettingsRaw().workspaceDir, req.body.workspaceDir)) {
+      return res.status(409).json({ error: 'Stop and let the current agent turn finish before changing workspace.' });
+    }
     const updated = saveSettings(req.body || {});
     res.json(updated);
   } catch (err) {
@@ -142,7 +147,7 @@ app.get('/api/system-prompt-preview', (_req, res) => {
 
 /* ---------------- CONVERSATIONS ---------------- */
 app.get('/api/conversations', (_req, res) => {
-  const list = getConversations().map((c) => ({
+  const list = getWorkspaceConversations().map((c) => ({
     id: c.id,
     title: c.title,
     createdAt: c.createdAt,
@@ -159,12 +164,13 @@ app.post('/api/conversations', (req, res) => {
 });
 
 app.get('/api/conversations/:id', (req, res) => {
-  const conv = getConversation(req.params.id);
+  const conv = getWorkspaceConversation(req.params.id);
   if (!conv) return res.status(404).json({ error: 'Conversation not found' });
   res.json(conv);
 });
 
 app.patch('/api/conversations/:id', (req, res) => {
+  if (!getWorkspaceConversation(req.params.id)) return res.status(404).json({ error: 'Conversation not found in current workspace' });
   const updated = updateConversation(req.params.id, (c) => ({
     ...c,
     title: typeof req.body?.title === 'string' ? req.body.title.trim() || c.title : c.title,
@@ -174,6 +180,7 @@ app.patch('/api/conversations/:id', (req, res) => {
 });
 
 app.delete('/api/conversations/:id', (req, res) => {
+  if (!getWorkspaceConversation(req.params.id)) return res.status(404).json({ error: 'Conversation not found in current workspace' });
   const ok = deleteConversation(req.params.id);
   if (!ok) return res.status(404).json({ error: 'Conversation not found' });
   res.json({ deleted: true });
@@ -184,7 +191,7 @@ app.post('/api/conversations/:id/chat', async (req, res) => {
   const convId = req.params.id;
   const message = String(req.body?.message || '').trim();
   if (!message) return res.status(400).json({ error: 'Message is required' });
-  if (!getConversation(convId)) return res.status(404).json({ error: 'Conversation not found' });
+  if (!getWorkspaceConversation(convId)) return res.status(404).json({ error: 'Conversation not found' });
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -248,6 +255,7 @@ app.get('/api/workspace/file', (req, res) => {
 
 app.put('/api/workspace/file', (req, res) => {
   try {
+    if (req.body?.conversationId && !getWorkspaceConversation(req.body.conversationId)) return res.status(409).json({ error: 'Conversation belongs to a different workspace.' });
     res.json(
       writeWorkspaceFileRaw(String(req.body?.path || ''), req.body?.content ?? '', {
         convId: req.body?.conversationId || undefined,
@@ -513,10 +521,12 @@ app.post('/api/extensions/import-mcp', (_req, res) => {
 
 /* ---------------- CHECKPOINTS & /UNDO ---------------- */
 app.get('/api/conversations/:id/checkpoints', (req, res) => {
+  if (!getWorkspaceConversation(req.params.id)) return res.status(404).json({ error: 'Conversation not found in current workspace' });
   res.json({ checkpoints: listCheckpoints(req.params.id) });
 });
 
 app.post('/api/conversations/:id/checkpoints/:cpId/restore', (req, res) => {
+  if (!getWorkspaceConversation(req.params.id)) return res.status(404).json({ error: 'Conversation not found in current workspace' });
   try {
     res.json(restoreCheckpoint(req.params.id, req.params.cpId));
   } catch (err) {
@@ -525,6 +535,7 @@ app.post('/api/conversations/:id/checkpoints/:cpId/restore', (req, res) => {
 });
 
 app.post('/api/conversations/:id/undo', (req, res) => {
+  if (!getWorkspaceConversation(req.params.id)) return res.status(404).json({ error: 'Conversation not found in current workspace' });
   try {
     res.json(undoLatestCheckpoint(req.params.id));
   } catch (err) {

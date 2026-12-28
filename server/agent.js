@@ -9,6 +9,7 @@ import { formatRepoContextForPrompt } from './repoContext.js';
 import {
   getBrand,
   getConversation,
+  getWorkspaceConversation,
   getSettingsRaw,
   resolveWorkspaceDir,
   updateConversation,
@@ -23,6 +24,8 @@ import {
 
 const activeRuns = new Map();
 const pendingApprovals = new Map();
+let settlingTurns = 0;
+export function hasActiveAgentTurns() { return settlingTurns > 0; }
 
 export function resolveApproval(approvalId, approved) {
   const entry = pendingApprovals.get(approvalId);
@@ -150,7 +153,14 @@ function waitForApproval(approvalId, signal) {
   });
 }
 
-export async function runAgentTurn({ convId, userMessage, sendEvent }) {
+export async function runAgentTurn(input) {
+  if (!getWorkspaceConversation(input.convId)) throw new Error('Open the conversation in its own workspace before running the agent.');
+  settlingTurns++;
+  try { return await runAgentTurnInternal(input); }
+  finally { settlingTurns--; }
+}
+
+async function runAgentTurnInternal({ convId, userMessage, sendEvent }) {
   const settings = getSettingsRaw();
   const mode = getMode(settings.activeMode);
   const conv = getConversation(convId);

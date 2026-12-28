@@ -125,6 +125,7 @@ export const DEFAULT_SETTINGS = {
   activeMode: 'code',
   activeAgent: 'builtin',
   workspaceDir: './sample-workspace',
+  workspaces: [],
   enableHooks: true,
   enableSubagents: true,
   externalDiscovery: {
@@ -195,6 +196,7 @@ export function getSettingsPublic() {
     ...rest,
     apiKeyStatus: keyStatus,
     resolvedWorkspaceDir: resolveWorkspaceDir(raw.workspaceDir),
+    workspaces: rememberWorkspaces(raw.workspaces, raw.workspaceDir),
     platform: process.platform,
     dataDir: USER_DATA_ROOT,
   };
@@ -220,13 +222,52 @@ export function saveSettings(partial) {
     fallbackRoutes: normalizeFallbackRoutes(partial.fallbackRoutes ?? current.fallbackRoutes),
   };
   delete next.fallbackRoutesInvalid;
+  // Treat workspace selection as an explicit settings change, preserve the old
+  // workspace and bind previously unscoped chats before switching roots.
+  if (Object.hasOwn(partial, 'workspaceDir')) {
+    if (typeof partial.workspaceDir !== 'string' || !partial.workspaceDir.trim()) throw new Error('Choose a workspace folder path.');
+    const previous = resolveWorkspaceDir(current.workspaceDir);
+    const selected = resolveWorkspaceDir(partial.workspaceDir.trim());
+    if (!sameWorkspace(previous, selected)) {
+      const conversations = getConversations();
+      const migrated = conversations.map(c => c.workspaceDir ? c : { ...c, workspaceDir: previous });
+      if (migrated.some((c, index) => c !== conversations[index])) saveConversations(migrated);
+    }
+    next.workspaceDir = selected;
+    next.workspaces = rememberWorkspaces(rememberWorkspaces(current.workspaces, previous), selected);
+  } else {
+    next.workspaces = rememberWorkspaces(current.workspaces, current.workspaceDir);
+  }
   writeJsonAtomic(SETTINGS_FILE, next);
   return getSettingsPublic();
 }
 
+function workspacePath(inputDir) {
+  const target = String(inputDir || './sample-workspace').trim() || './sample-workspace';
+  let resolved = path.isAbsolute(target) ? path.resolve(target) : path.resolve(USER_DATA_ROOT, target);
+  try { if (fs.existsSync(resolved)) resolved = fs.realpathSync(resolved); } catch {}
+  return resolved;
+}
+
+export function sameWorkspace(a, b) {
+  if (!a || !b) return false;
+  const left = workspacePath(a), right = workspacePath(b);
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+function rememberWorkspaces(entries, active) {
+  const paths = [...(Array.isArray(entries) ? entries.filter(value => typeof value === 'string') : []), active];
+  const unique = [];
+  for (const entry of paths) {
+    const candidate = workspacePath(entry);
+    if (!unique.some(existing => sameWorkspace(existing, candidate))) unique.push(candidate);
+  }
+  return unique;
+}
+
 export function resolveWorkspaceDir(inputDir) {
   const target = inputDir || getSettingsRaw().workspaceDir || './sample-workspace';
-  const resolved = path.isAbsolute(target) ? path.resolve(target) : path.resolve(USER_DATA_ROOT, target);
+  const resolved = workspacePath(target);
   ensureDir(resolved);
   return resolved;
 }
@@ -243,12 +284,22 @@ export function getConversation(id) {
   return getConversations().find((c) => c.id === id) || null;
 }
 
+export function getWorkspaceConversations() {
+  const active = resolveWorkspaceDir();
+  return getConversations().filter(c => !c.workspaceDir || sameWorkspace(c.workspaceDir, active));
+}
+
+export function getWorkspaceConversation(id) {
+  return getWorkspaceConversations().find(c => c.id === id) || null;
+}
+
 export function createConversation(title = 'New Conversation') {
   const convs = getConversations();
   const now = new Date().toISOString();
   const conv = {
     id: crypto.randomUUID(),
     title,
+    workspaceDir: resolveWorkspaceDir(),
     createdAt: now,
     updatedAt: now,
     messages: [],
