@@ -303,6 +303,9 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
 
   let stepsUsed = 0;
   let endReason = 'step_limit';
+  // Only a checklist explicitly updated in this turn can determine its outcome.
+  // Keep earlier conversation checklists intact for the user to reference.
+  let turnChecklist = null;
   try {
     for (let stepIdx = 0; stepIdx < maxSteps; stepIdx++) {
       if (controller.signal.aborted) break;
@@ -348,7 +351,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
       const toolCalls = response.toolCalls || [];
       if (toolCalls.length === 0) {
         if (controller.signal.aborted) break;
-        const pending = (getConversation(convId)?.steps || []).some((entry) => entry.status !== 'done');
+        const pending = (turnChecklist || []).some((entry) => entry.status !== 'done');
         endReason = pending ? 'pending_tasks' : assistantMsg.content.trim() ? 'response' : 'empty_response';
         sendEvent('step_finished', { step: stepsUsed, status: endReason === 'empty_response' ? 'incomplete' : 'done' });
         break;
@@ -412,6 +415,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
               messageId: assistantMsg.id,
               readOnlyMode: Boolean(mode.readOnly),
               onSteps: (steps) => {
+                turnChecklist = steps;
                 updateConversation(convId, (c) => ({ ...c, steps }));
                 sendEvent('steps_update', { steps });
               },
@@ -522,7 +526,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
     } else if (endReason === 'response') {
       sendEvent('done', { reason: endReason, conversation: getConversation(convId) });
     } else {
-      const pending = (getConversation(convId)?.steps || []).filter((entry) => entry.status !== 'done');
+      const pending = (turnChecklist || []).filter((entry) => entry.status !== 'done');
       const reason = endReason === 'step_limit'
         ? `The turn reached its ${maxSteps}-step limit before a final response.`
         : endReason === 'pending_tasks' ? 'The task checklist still has unfinished items.' : 'The model returned no final response.';

@@ -10,7 +10,7 @@ import { startStep, finishStep, closePendingActivity, settleCompletedTurn, hookA
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nasven-turn-status-'));
 process.env.AGENT_STUDIO_DATA_DIR = root;
 const { runAgentTurn, stopRun } = await import('../server/agent.js');
-const { createConversation, getConversation, saveSettings } = await import('../server/store.js');
+const { createConversation, getConversation, saveSettings, updateConversation } = await import('../server/store.js');
 const originalFetch = globalThis.fetch;
 after(() => { globalThis.fetch = originalFetch; fs.rmSync(root, { recursive: true, force: true }); });
 
@@ -18,10 +18,11 @@ function tool(name, args, id) {
   return { tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] };
 }
 
-async function exercise(responses, { maxSteps = 12, cancelAtStep = null } = {}) {
+async function exercise(responses, { maxSteps = 12, cancelAtStep = null, previousSteps = null } = {}) {
   saveSettings({ provider: 'custom', model: 'stub', baseUrl: 'http://127.0.0.1:4101/v1', enableHooks: false,
     activeAgent: 'builtin', activeMode: 'code', permissionMode: 'ask', maxSteps });
   const conv = createConversation('Turn-status fixture');
+  if (previousSteps) updateConversation(conv.id, c => ({ ...c, steps: previousSteps }));
   let calls = 0;
   const events = [];
   globalThis.fetch = async () => {
@@ -106,4 +107,12 @@ test('normal terminal event settles unfinished thinking indicators but never ass
     { kind: 'tool', status: 'awaiting' },
   ];
   assert.deepEqual(settleCompletedTurn(entries).map(e => e.status), ['error', 'done', 'incomplete']);
+});
+
+test('an unrelated new response is not incomplete because of an earlier checklist', async () => {
+  const previousSteps = [{ title: 'Previous task', status: 'pending' }];
+  const result = await exercise([{ content: 'Answer to the new question.' }], { previousSteps });
+  assert.deepEqual(terminals(result.events).map(e => [e.event, e.data.reason]), [['done', 'response']]);
+  assert.deepEqual(result.conversation.steps, previousSteps);
+  assert.equal(result.conversation.messages.at(-1).content, 'Answer to the new question.');
 });
