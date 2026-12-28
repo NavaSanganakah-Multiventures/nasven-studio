@@ -1,0 +1,223 @@
+/* NASVEN's agent-first workbench. All layout and colour overrides live here;
+   the existing theme and configurable NASVEN accent remain the source of truth. */
+:root:not([data-theme='light']):not([data-theme='vedic']) {
+  --bg-app: #16181c;
+  --bg-sidebar: #1d2025;
+  --bg-surface: #202329;
+  --bg-elevated: #272b32;
+  --bg-hover: #30353e;
+  --bg-code: #111318;
+  --border: #3a404a;
+  --border-subtle: #2d323b;
+  --text-primary: #eef0f4;
+  --text-secondary: #c0c6d0;
+  --text-muted: #a3acb9;
+  --motif-opacity: 0.025;
+}
+
+[data-theme='light'] {
+  --bg-app: #fcfcfe;
+  --bg-sidebar: #f3f4f7;
+  --bg-surface: #ffffff;
+  --bg-elevated: #eceef3;
+  --bg-hover: #e2e6ee;
+  --bg-code: #f0f2f6;
+  --border: #d3d8e3;
+  --border-subtle: #e0e3eb;
+  --text-primary: #252a33;
+  --text-secondary: #4f5869;
+  --text-muted: #626d80;
+  --motif-opacity: 0.035;
+}
+
+/* Keep project identity and account status pinned; the rest remains reachable
+   on compact laptop windows and by keyboard. */
+.studio-workbench .sidebar {
+  width: 258px;
+  min-width: 258px;
+  background: var(--bg-sidebar);
+}
+.studio-workbench .sidebar.collapsed { width: 0; min-width: 0; }
+.studio-workbench .sidebar-brand,
+.studio-workbench .sidebar-footer { flex-shrink: 0; }
+.sidebar-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.sidebar-kicker,
+.studio-workbench .nav-section-title {
+  padding: 10px 12px 4px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.studio-workbench .workspace-identity {
+  margin-top: 3px;
+  padding: 9px 10px;
+  background: var(--bg-elevated);
+  border-color: transparent;
+}
+.studio-workbench .sidebar-action { padding-block: 6px 9px; }
+.studio-workbench #new-conversation-btn {
+  min-height: 34px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: 8px;
+}
+.studio-workbench #new-conversation-btn:hover:not(:disabled) { border-color: var(--accent); background: var(--bg-hover); }
+.studio-workbench .workspace-switcher { margin-bottom: 4px; flex-shrink: 0; }
+.studio-workbench .conv-list { flex: 1 0 112px; min-height: 112px; max-height: 40vh; }
+.studio-workbench .conv-item.active { border-color: var(--accent-border); }
+.studio-workbench .sidebar-nav { border-top: 1px solid var(--border-subtle); gap: 2px; }
+.studio-workbench .nav-item { min-height: 32px; }
+.studio-workbench .nav-item.active { background: var(--bg-hover); box-shadow: inset 2px 0 var(--accent); }
+.studio-workbench .customizations-label { margin-top: 6px; }
+
+/* Workbench command strip: visible workspace context, searchable commands, and
+   permission mode remain available without burying controls in settings. */
+.studio-workbench .topbar {
+  gap: 12px;
+  min-height: 52px;
+  height: 52px;
+  padding-inline: 12px;
+}
+.workbench-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.workbench-breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.workbench-breadcrumb > svg { flex-shrink: 0; }
+.workbench-breadcrumb > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-workbench .topbar-title { min-width: 0; font-size: 13px; }
+.studio-workbench .topbar > .icon-btn { flex-shrink: 0; }
+.studio-workbench .workbench-command {
+  width: auto;
+  padding: 5px 9px;
+  gap: 7px;
+  background: var(--bg-app);
+  border-color: var(--border-subtle);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.workbench-command > span { color: var(--text-secondary); }
+
+/* Conversation and inspector are visually independent surfaces; expanded
+   review gives the actual editor, artifact, and diff tools more space. */
+.studio-workbench .chat-stream {
+  padding-top: 28px;
+  background: transparent;
+}
+.studio-workbench .chat-inner { max-width: 760px; gap: 22px; }
+.studio-workbench .welcome-state { margin-top: clamp(0px, 5vh, 40px); }
+.studio-workbench .welcome-mark { border-radius: 13px; box-shadow: none; }
+.welcome-kicker {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+.studio-workbench .welcome-state h1 { font-size: clamp(23px, 3vw, 32px); }
+.studio-workbench .prompt-card {
+  min-height: 76px;
+  padding: 12px;
+  background: var(--bg-surface);
+}
+.studio-workbench .msg-user { background: var(--bg-elevated); border-color: var(--border-subtle); }
+.studio-workbench .collapse-card { border-color: var(--border-subtle); }
+.studio-workbench .collapse-head { flex-wrap: wrap; min-height: 34px; }
+.studio-workbench .collapse-head > .mono { min-width: 0; overflow-wrap: anywhere; }
+.studio-workbench .approval-bar { flex-wrap: wrap; }
+.studio-workbench .approval-bar > span { min-width: min(100%, 170px); }
+.studio-workbench .composer-wrap {
+  padding: 10px clamp(12px, 3vw, 28px) 18px;
+  box-shadow: 0 -8px 20px color-mix(in srgb, var(--bg-app) 85%, transparent);
+}
+.studio-workbench .composer-inner { max-width: 760px; }
+.studio-workbench .composer-box {
+  background: var(--bg-surface);
+  border-color: var(--border);
+  border-radius: 16px;
+  padding: 12px;
+}
+.studio-workbench .composer-input { min-height: 68px; }
+.studio-workbench .composer-bar > button { min-height: 32px; }
+.studio-workbench .aux-pane { width: min(31vw, 408px); min-width: 338px; }
+.studio-workbench .aux-heading { min-height: 54px; padding: 10px 12px; }
+.inspector-heading { display: grid; gap: 1px; min-width: 0; }
+.inspector-heading > span { color: var(--text-primary); font-weight: 650; font-size: 14px; }
+.inspector-actions { display: flex; gap: 2px; flex-shrink: 0; }
+.inspector-actions > button { flex-shrink: 0; }
+.studio-workbench .aux-tabs { gap: 4px; padding: 2px 10px 11px; }
+.studio-workbench .aux-tab { min-height: 30px; padding: 5px 7px; }
+.studio-workbench .aux-tab.active { border-color: var(--accent-border); }
+.studio-workbench .overview-card { border-color: var(--border-subtle); background: var(--bg-app); }
+.studio-workbench .overview-link { min-height: 30px; }
+.studio-workbench .page-container { max-width: 1080px; }
+.studio-workbench .card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); }
+.studio-workbench .status-bar { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.studio-workbench .status-bar::-webkit-scrollbar { display: none; }
+.studio-workbench .status-item { flex: 0 0 auto; }
+.studio-workbench .status-spacer { min-width: 4px; }
+
+@media (min-width: 1081px) {
+  .studio-workbench .review-expanded .aux-pane { flex: 1 1 58%; width: auto; min-width: 0; }
+  .studio-workbench .review-expanded .chat-column { flex: 0 1 42%; min-width: 290px; }
+  .studio-workbench .review-expanded .editor-wrap .editor-box,
+  .studio-workbench .review-expanded .editor-gutter {
+    min-height: 320px;
+    max-height: min(60vh, 680px);
+  }
+  .studio-workbench .review-expanded .artifact-frame { min-height: 420px; }
+  .studio-workbench .review-expanded .diff-view,
+  .studio-workbench .review-expanded .terminal-out { max-height: 58vh; }
+}
+@media (max-width: 1280px) {
+  .studio-workbench .workbench-command > span { display: none; }
+}
+@media (max-width: 1080px) {
+  .studio-workbench .aux-pane.mobile-open {
+    top: 52px;
+    bottom: 26px;
+    width: min(100vw, 420px);
+    min-width: 0;
+  }
+  .studio-workbench .inspector-expand { display: none; }
+}
+@media (max-width: 720px) {
+  .studio-workbench .sidebar { width: min(290px, 92vw); min-width: 0; }
+  .studio-workbench .sidebar.collapsed { width: 0; }
+  .studio-workbench .topbar { gap: 6px; padding-inline: 8px; }
+  .workbench-breadcrumb { display: none; }
+  .studio-workbench .workbench-command > .kbd { display: none; }
+  .studio-workbench .chat-stream { padding: 16px 12px 8px; }
+  .studio-workbench .composer-wrap { padding: 8px 10px 10px; }
+  .studio-workbench .aux-pane.mobile-open { width: min(100vw, 420px); max-width: 100vw; }
+  .studio-workbench .welcome-state { margin-top: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .studio-workbench .sidebar, .studio-workbench .prompt-card { transition: none; }
+  .studio-workbench .prompt-card:hover { transform: none; }
+}

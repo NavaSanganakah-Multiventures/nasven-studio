@@ -277,6 +277,7 @@ export default function ChatView({
             <div className="welcome-state">
               <MandalaMark size={340} opacity={0.1} className="mandala-backdrop" />
               <div className="welcome-mark">{brand.logoMark || 'N'}</div>
+              <div className="welcome-kicker">Your agent workspace</div>
               <h1>{brand.welcomeHeadline}</h1>
               <p>{brand.welcomeSubtitle}</p>
               <div className="devanagari-accent" style={{ fontSize: 12, marginTop: 2 }} aria-hidden="true">
@@ -291,7 +292,7 @@ export default function ChatView({
                 <div className="onboarding-row">
                   <span className="onboarding-num">1</span>
                   <span>
-                    Workspace: <code className="mono">{settings.workspaceDir || './sample-workspace'}</code> — press{' '}
+                    Workspace: <code className="mono">{settings.resolvedWorkspaceDir || settings.workspaceDir || './sample-workspace'}</code> — press{' '}
                     <span className="kbd">Ctrl+O</span> in the desktop app to change it
                   </span>
                 </div>
