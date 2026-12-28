@@ -1695,7 +1695,8 @@ button.status-item:hover {
   .studio-workbench .aux-pane.mobile-open { height: auto; max-width: min(100vw, 400px); width: min(100vw, 360px); min-width: 0; bottom: 25px; }
 }
 @media (max-width: 720px) {
-  .studio-workbench .sidebar { max-width: 90vw; }
+  .studio-workbench .sidebar { max-width: 90vw; min-width: 0; }
+  .conversation-search input { font-size: 16px; }
   .studio-workbench .sidebar-close { display: inline-flex; }
   .studio-workbench .topbar { padding: 0 8px; gap: 6px; }
   .studio-workbench .workspace-path-pill { display: none; }
@@ -1714,4 +1715,7 @@ button.status-item:hover {
 .studio-workbench .conv-item { padding: 2px 4px 2px 6px; }
 .conv-open { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 6px 2px; border: 0; background: transparent; font-size: 12.5px; text-align: left; color: inherit; }
 .studio-workbench .conv-del { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 28px; }
-@media (hover: none), (pointer: coarse) { .studio-workbench .conv-del { opacity: 1; } }
+@media (hover: none), (pointer: coarse) {
+  .studio-workbench .conv-del { opacity: 1; }
+  .conversation-search input { font-size: 16px; }
+}
