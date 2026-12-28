@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+import { startStep, finishStep, closePendingActivity, hookActivity } from '../src/lib/activity.js';
+
+// Use isolated test storage and a deterministic model stub; no real provider,
+// credentials, external process or workspace writes are needed.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nasven-turn-status-'));
+process.env.AGENT_STUDIO_DATA_DIR = root;
+const { runAgentTurn, stopRun } = await import('../server/agent.js');
+const { createConversation, getConversation, saveSettings } = await import('../server/store.js');
+const originalFetch = globalThis.fetch;
+after(() => { globalThis.fetch = originalFetch; fs.rmSync(root, { recursive: true, force: true }); });
+
+function tool(name, args, id) {
+  return { tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] };
+}
+
+async function exercise(responses, { maxSteps = 12, cancelAtStep = null } = {}) {
+  saveSettings({ provider: 'custom', model: 'stub', baseUrl: 'http://127.0.0.1:4101/v1', enableHooks: false,
+    activeAgent: 'builtin', activeMode: 'code', permissionMode: 'ask', maxSteps });
+  const conv = createConversation('Turn-status fixture');
+  let calls = 0;
+  const events = [];
+  globalThis.fetch = async () => {
+    const message = responses[calls++];
+    assert.ok(message, 'unexpected additional model request');
+    return new Response(JSON.stringify({ choices: [{ message }] }), { status: 200 });
+  };
+  try {
+    await runAgentTurn({ convId: conv.id, userMessage: 'Inspect the fixture', sendEvent(event, data) {
+      events.push({ event, data: structuredClone(data) });
+      if (event === 'status' && data.step === cancelAtStep) stopRun(conv.id);
+    } });
+    return { events, calls, conversation: getConversation(conv.id) };
+  } finally { globalThis.fetch = originalFetch; }
+}
+
+const terminals = (events) => events.filter(({ event }) => ['done', 'incomplete', 'error', 'stopped'].includes(event));
+
+test('12th tool step reports incomplete, preserves results and unfinished checklist', async () => {
+  const responses = [tool('update_steps', { steps: [{ title: 'Verify fixture', status: 'pending' }] }, 'plan')];
+  for (let i = 1; i < 12; i++) responses.push(tool('list_dir', { path: '.' }, `read-${i}`));
+  const result = await exercise(responses);
+  assert.equal(result.calls, 12);
+  assert.equal(result.events.filter(e => e.event === 'step_finished').length, 12);
+  assert.equal(result.events.filter(e => e.event === 'tool_result').length, 12);
+  assert.deepEqual(terminals(result.events).map(e => [e.event, e.data.reason]), [['incomplete', 'step_limit']]);
+  assert.match(result.conversation.messages.at(-1).content, /Turn incomplete.*12-step limit/s);
+  assert.match(result.conversation.messages.at(-1).content, /Verify fixture/);
+});
+
+test('a final response at step 12 ends normally without a false limit warning', async () => {
+  const responses = Array.from({ length: 11 }, (_, i) => tool('list_dir', { path: '.' }, `read-${i}`));
+  responses.push({ content: 'Inspection finished.' });
+  const result = await exercise(responses);
+  assert.equal(result.calls, 12);
+  assert.deepEqual(terminals(result.events).map(e => [e.event, e.data.reason]), [['done', 'response']]);
+  assert.equal(result.conversation.messages.at(-1).content, 'Inspection finished.');
+});
+
+test('a final text with an unfinished checklist is incomplete', async () => {
+  const result = await exercise([tool('update_steps', { steps: [{ title: 'Verify', status: 'in_progress' }] }, 'plan'), { content: 'Partial result.' }]);
+  assert.deepEqual(terminals(result.events).map(e => [e.event, e.data.reason]), [['incomplete', 'pending_tasks']]);
+});
+
+test('empty model response does not claim completion', async () => {
+  const result = await exercise([{ content: '' }]);
+  assert.deepEqual(terminals(result.events).map(e => [e.event, e.data.reason]), [['incomplete', 'empty_response']]);
+});
+
+test('stop produces only a stopped terminal event', async () => {
+  const result = await exercise([{ content: 'Not complete' }], { cancelAtStep: 1 });
+  assert.deepEqual(terminals(result.events).map(e => e.event), ['stopped']);
+  assert.equal(result.calls, 0);
+});
+
+test('an earlier Activity step gets its checkmark before next step spins', () => {
+  let items = startStep([], 10, entry => ({ id: 10, ...entry }));
+  items = finishStep(items, 10, 'done');
+  items = startStep(items, 11, entry => ({ id: 11, ...entry }));
+  assert.deepEqual(items.map(e => [e.step, e.status]), [[10, 'done'], [11, 'running']]);
+  items = closePendingActivity(items, 'stopped');
+  assert.deepEqual(items.map(e => e.status), ['done', 'stopped']);
+});
+
+test('Activity distinguishes failed/incomplete steps and hook results', () => {
+  let items = startStep([], 1, entry => ({ id: 1, ...entry }));
+  items = finishStep(items, 1, 'error');
+  items = startStep(items, 2, entry => ({ id: 2, ...entry }));
+  assert.deepEqual(closePendingActivity(items, 'incomplete').map(e => e.status), ['error', 'incomplete']);
+  assert.equal(hookActivity({ hookName: 'audit', exitCode: 0, durationMs: 8 }).status, 'done');
+  assert.equal(hookActivity({ hookName: 'audit', exitCode: 1 }).status, 'error');
+});
