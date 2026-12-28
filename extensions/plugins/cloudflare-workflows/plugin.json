@@ -1,0 +1,6 @@
+{
+  "name": "cloudflare-workflows",
+  "version": "1.0.0",
+  "description": "Cloudflare Workers and deployment readiness: local Wrangler tests, bindings and environment review. Skills only \u2014 no account connected.",
+  "author": "Nasven Studio"
+}

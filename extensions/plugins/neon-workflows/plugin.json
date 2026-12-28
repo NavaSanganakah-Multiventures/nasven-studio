@@ -1,0 +1,6 @@
+{
+  "name": "neon-workflows",
+  "version": "1.0.0",
+  "description": "Neon PostgreSQL development workflows: local schema, application connection patterns and migration review. Skills only \u2014 no database connected.",
+  "author": "Nasven Studio"
+}

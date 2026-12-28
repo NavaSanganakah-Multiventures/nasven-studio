@@ -3,6 +3,7 @@ import {
   BookOpen,
   Bot,
   FolderGit2,
+  ChevronRight,
   Menu,
   MessageSquare,
   Palette,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { apiJson, streamChat } from './lib/api.js';
 import { filterConversations } from './lib/workspace-view.js';
+import { editorSessionFor, hasUnsavedEditorWork } from './lib/editor-session.js';
 import { beginNavigation, beginTurn, canStartWorkspaceAction, updateRunConversation } from './lib/run-state.js';
 import { startStep, finishStep, closePendingActivity, settleCompletedTurn, hookActivity } from './lib/activity.js';
 import ChatView, { SLASH_COMMANDS } from './components/ChatView.jsx';
@@ -68,10 +70,12 @@ export default function App() {
   const [switchingWorkspace, setSwitchingWorkspace] = useState(false);
   const workspaceSwitchingRef = useRef(false);
   const workspaceSelectRef = useRef(null);
+  const editorSessions = useRef(new Map());
   const [page, setPage] = useState('workspace');
   const [auxTab, setAuxTab] = useState('overview');
   const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 720);
   const [auxOpen, setAuxOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 1080);
+  const [reviewExpanded, setReviewExpanded] = useState(false);
   const [conversationQuery, setConversationQuery] = useState('');
   const [isRunning, setIsRunning] = useState(false);
   const [toast, setToast] = useState('');
@@ -82,6 +86,7 @@ export default function App() {
   const runRef = useRef(null);
   const navigationRef = useRef(true); // initial load owns conversation selection
   const sidebarToggleRef = useRef(null);
+  const auxToggleRef = useRef(null);
   const sidebarCloseRef = useRef(null);
   const conversationSearchRef = useRef(null);
   const previousSidebarOpen = useRef(sidebarOpen);
@@ -119,6 +124,18 @@ export default function App() {
     setTimeout(() => {
       setToast((prev) => (prev === msg ? '' : prev));
     }, 3000);
+  }, []);
+
+  // Browser/Electron reload or exit is the only transition that can actually
+  // destroy our in-memory drafts. Let the host show its native unsaved warning.
+  useEffect(() => {
+    const warn = event => {
+      if (!hasUnsavedEditorWork(editorSessions.current)) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
   }, []);
 
   // Apply live white-label branding to DOM
@@ -210,6 +227,9 @@ export default function App() {
   const switchWorkspace = useCallback(async (folderPath) => {
     if (!folderPath?.trim()) return;
     if (!canStartWorkspaceAction(runRef, navigationRef, workspaceSwitchingRef)) { showToast('Wait for the current turn or workspace action to finish before switching workspace.'); return; }
+    const currentEditor = editorSessionFor(editorSessions.current, settings.resolvedWorkspaceDir || settings.workspaceDir);
+    const editorLease = currentEditor.beginExclusive();
+    if (!editorLease) { showToast('Wait for the current file request to finish before switching workspace.'); return; }
     workspaceSwitchingRef.current = true;
     setSwitchingWorkspace(true);
     try {
@@ -218,8 +238,8 @@ export default function App() {
       setWorkspaceDraft('');
       showToast('Workspace opened');
     } catch (err) { showToast(err.message); }
-    finally { workspaceSwitchingRef.current = false; setSwitchingWorkspace(false); }
-  }, [applyWorkspaceSettings, showToast]);
+    finally { currentEditor.finishExclusive(editorLease); workspaceSwitchingRef.current = false; setSwitchingWorkspace(false); }
+  }, [settings.resolvedWorkspaceDir, settings.workspaceDir, applyWorkspaceSettings, showToast]);
 
   // Native menu and sidebar use the same workspace switch path.
   useEffect(() => {
@@ -484,14 +504,24 @@ export default function App() {
   };
 
   const handleUndo = async () => {
-    if (!activeConv) return;
+    if (!activeConv || workspaceSwitchingRef.current) return;
+    const session = editorSessionFor(editorSessions.current, settings.resolvedWorkspaceDir || settings.workspaceDir);
+    const editorLease = session.beginExclusive({ requireClean: true });
+    if (!editorLease) {
+      showToast('Save or discard the current editor draft, or wait for the current file request, before undo.');
+      return;
+    }
     try {
       const res = await apiJson(`/api/conversations/${activeConv.id}/undo`, { method: 'POST' });
-      if (res.ok) showToast(`Undid ${res.path} (${res.action})`);
-      else showToast(res.message || 'Nothing to undo');
+      if (res.ok) {
+        // Clearing the matching clean view prevents any pre-undo contents from
+        // being saved back. A different open file is unaffected.
+        session.finishExclusive(editorLease, { clear: session.getSnapshot().path === res.path });
+        showToast(`Undid ${res.path} (${res.action})`);
+      } else showToast(res.message || 'Nothing to undo');
     } catch (err) {
       showToast(err.message);
-    }
+    } finally { session.finishExclusive(editorLease); }
   };
 
   const handleSlashNavigate = (cmd) => {
@@ -580,6 +610,19 @@ export default function App() {
     })),
   ];
 
+  const pageTitle = {
+    workspace: activeConv?.title || brand.appName,
+    agents: 'External Agents (ACP / CLI)',
+    plugins: 'Plugins & Extensions',
+    skills: 'Skills Library',
+    rules: 'Rules & Hooks',
+    mcp: 'MCP Servers',
+    settings: 'Settings & Brand',
+  }[page];
+  const closeAuxPane = () => {
+    setAuxOpen(false);
+    auxToggleRef.current?.focus();
+  };
   const visibleConversations = filterConversations(convList, conversationQuery);
   const workspacePath = settings.resolvedWorkspaceDir || settings.workspaceDir || './sample-workspace';
   const workspaceName = workspacePath.split(/[/\\]+/).filter(Boolean).at(-1) || 'Workspace';
@@ -588,7 +631,7 @@ export default function App() {
     <div className="app-shell studio-workbench">
       <div className="app-row">
       {/* LEFT SIDEBAR */}
-      <aside className={`sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
+      <aside id="project-sidebar" aria-label="Projects and conversations" className={`sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
         <div className="sidebar-brand">
           <div className="brand-mark">{brand.logoMark || 'N'}</div>
           <div className="brand-text">
@@ -598,6 +641,8 @@ export default function App() {
           <button type="button" className="icon-btn sidebar-close" ref={sidebarCloseRef} aria-label="Close sidebar" title="Close sidebar" onClick={() => setSidebarOpen(false)}><PanelLeftClose size={16} /></button>
         </div>
 
+        <div className="sidebar-scroll">
+        <div className="sidebar-kicker">Projects</div>
         <div className="workspace-identity" title={workspacePath}>
           <FolderGit2 size={18} />
           <div><small>Current workspace</small><strong>{workspaceName}</strong></div>
@@ -663,10 +708,11 @@ export default function App() {
         </div>
 
         <nav className="sidebar-nav" aria-label="Studio navigation">
-          <div className="nav-section-title">Workspace tools</div>
+          <div className="nav-section-title">Studio</div>
           <button
             type="button"
             className={`nav-item ${page === 'workspace' ? 'active' : ''}`}
+            aria-current={page === 'workspace' ? 'page' : undefined}
             onClick={() => setPage('workspace')}
           >
             <MessageSquare size={15} /> Workspace
@@ -674,6 +720,7 @@ export default function App() {
           <button
             type="button"
             className={`nav-item ${page === 'agents' ? 'active' : ''}`}
+            aria-current={page === 'agents' ? 'page' : undefined}
             onClick={() => setPage('agents')}
           >
             <Bot size={15} /> Agents
@@ -681,9 +728,11 @@ export default function App() {
               <span className="nav-badge">{settings.activeAgent}</span>
             )}
           </button>
+          <div className="nav-section-title customizations-label">Customizations</div>
           <button
             type="button"
             className={`nav-item ${page === 'plugins' ? 'active' : ''}`}
+            aria-current={page === 'plugins' ? 'page' : undefined}
             onClick={() => setPage('plugins')}
           >
             <Puzzle size={15} /> Plugins
@@ -692,6 +741,7 @@ export default function App() {
           <button
             type="button"
             className={`nav-item ${page === 'skills' ? 'active' : ''}`}
+            aria-current={page === 'skills' ? 'page' : undefined}
             onClick={() => setPage('skills')}
           >
             <BookOpen size={15} /> Skills
@@ -700,6 +750,7 @@ export default function App() {
           <button
             type="button"
             className={`nav-item ${page === 'rules' ? 'active' : ''}`}
+            aria-current={page === 'rules' ? 'page' : undefined}
             onClick={() => setPage('rules')}
           >
             <ScrollText size={15} /> Rules &amp; Hooks
@@ -708,6 +759,7 @@ export default function App() {
           <button
             type="button"
             className={`nav-item ${page === 'mcp' ? 'active' : ''}`}
+            aria-current={page === 'mcp' ? 'page' : undefined}
             onClick={() => setPage('mcp')}
           >
             <Plug size={15} /> MCP Servers
@@ -718,12 +770,14 @@ export default function App() {
           <button
             type="button"
             className={`nav-item ${page === 'settings' ? 'active' : ''}`}
+            aria-current={page === 'settings' ? 'page' : undefined}
             onClick={() => setPage('settings')}
           >
             <Palette size={15} /> Settings &amp; Brand
           </button>
         </nav>
 
+        </div>
         <div className="sidebar-footer">
           <span
             className={`status-dot ${
@@ -751,31 +805,24 @@ export default function App() {
             title="Toggle sidebar"
             aria-label="Toggle sidebar"
             aria-expanded={sidebarOpen}
+            aria-controls="project-sidebar"
           >
             <Menu size={17} />
           </button>
 
-          <div className="topbar-title">
-            {page === 'workspace'
-              ? activeConv?.title || brand.appName
-              : page === 'agents'
-                ? 'External Agents (ACP / CLI)'
-                : page === 'plugins'
-                  ? 'Plugins & Extensions'
-                  : page === 'skills'
-                    ? 'Skills Library'
-                    : page === 'rules'
-                      ? 'Rules & Hooks'
-                      : page === 'mcp'
-                        ? 'MCP Servers'
-                        : 'Settings & Brand'}
+          <div className="workbench-heading">
+            <span className="workbench-breadcrumb" title={workspacePath}>
+              <FolderGit2 size={13} aria-hidden="true" /><span>{workspaceName}</span>
+              <ChevronRight size={12} aria-hidden="true" />
+            </span>
+            <div className="topbar-title" title={pageTitle}>{pageTitle}</div>
           </div>
 
           <div className="topbar-spacer" />
-
-          <span className="pill workspace-path-pill" title={workspacePath}>
-            <FolderGit2 size={12} /><span>{workspaceName}</span>
-          </span>
+          <button type="button" className="workbench-command icon-btn" onClick={() => setPaletteOpen(true)}
+            aria-label="Search commands (open command palette)" title="Command palette (Ctrl+K)">
+            <Search size={15} aria-hidden="true" /><span>Search commands</span><kbd className="kbd">Ctrl+K</kbd>
+          </button>
 
           <button
             type="button"
@@ -791,10 +838,12 @@ export default function App() {
             <button
               type="button"
               className={`icon-btn ${auxOpen ? 'active' : ''}`}
+              ref={auxToggleRef}
               onClick={() => setAuxOpen((v) => !v)}
               title="Toggle overview and workspace panels"
               aria-label="Toggle overview and workspace panels"
               aria-expanded={auxOpen}
+              aria-controls={auxOpen ? 'workspace-inspector' : undefined}
             >
               <PanelRight size={17} />
             </button>
@@ -802,7 +851,7 @@ export default function App() {
         </header>
 
         {page === 'workspace' ? (
-          <div className="workspace-body">
+          <div className={`workspace-body ${auxOpen && reviewExpanded ? 'review-expanded' : ''}`}>
             <ChatView
               brand={brand}
               settings={settings}
@@ -823,10 +872,15 @@ export default function App() {
               <AuxPane
                 key={workspacePath}
                 conversation={activeConv}
+                editorSession={editorSessionFor(editorSessions.current, workspacePath)}
+                editorBlocked={switchingWorkspace}
                 activeTab={auxTab}
                 setActiveTab={setAuxTab}
                 onToast={showToast}
                 mobileOpen={auxOpen}
+                expanded={reviewExpanded}
+                onToggleExpanded={() => setReviewExpanded(v => !v)}
+                onClose={closeAuxPane}
                 activityLog={activityLog}
                 runStatus={runStatus}
               />

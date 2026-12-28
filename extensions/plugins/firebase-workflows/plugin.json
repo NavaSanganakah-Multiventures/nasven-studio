@@ -1,0 +1,6 @@
+{
+  "name": "firebase-workflows",
+  "version": "1.0.0",
+  "description": "Firebase development workflows: emulator-first setup, rules and deployment review. Skills only \u2014 no account connected.",
+  "author": "Nasven Studio"
+}
