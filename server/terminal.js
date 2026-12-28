@@ -42,6 +42,25 @@ function isInsideWorkspace(targetPath, ws) {
   return cmpT === cmpW || cmpT.startsWith(cmpW + path.sep);
 }
 
+export function parseDirectoryChange(command, platform = process.platform) {
+  const value = String(command || '').trim();
+  if (!/^cd(?:\s|$)/i.test(value)) return null;
+  let target = value.slice(2).trim();
+  if (platform === 'win32') target = target.replace(/^\/d(?:\s+|$)/i, '').trim();
+  if (target.startsWith('"') || target.startsWith("'")) {
+    // The entire argument must be one quoted path. It is passed to path.resolve,
+    // not to a shell, so characters within those quotes are literal.
+    const quote = target[0];
+    if (target.length < 2 || !target.endsWith(quote) || target.slice(1, -1).includes(quote)) {
+      return { error: 'Use a single quoted directory path and run cd as a separate command.' };
+    }
+    return { target: target.slice(1, -1) };
+  }
+  if (/[;&|]/.test(target)) return { error: 'Run cd as a separate command or quote the folder path. To use a different project folder, select it in the Workspace selector first.' };
+  if (/["']/.test(target)) return { error: 'Use a single directory path or select the workspace folder.' };
+  return { target };
+}
+
 /**
  * Run a shell command in the persistent terminal session (supports `cd` tracking safely within workspace).
  */
@@ -54,10 +73,13 @@ export function runPersistentCommand(command, { timeoutMs = 20000, useTrackedCwd
     return Promise.resolve({ command: '', cwd, exitCode: 0, stdout: '', stderr: '', durationMs: 0 });
   }
 
-  // Handle pure `cd <dir>` cleanly across Windows, macOS, and Linux
-  const cdMatch = trimmed.match(/^cd(?:\s+["']?([^"']+?)["']?)?$/i);
-  if (useTrackedCwd && cdMatch) {
-    const rawTarget = (cdMatch[1] || '').trim();
+  const directoryChange = useTrackedCwd ? parseDirectoryChange(trimmed) : null;
+  if (directoryChange?.error) {
+    return Promise.resolve({ command: trimmed, cwd, exitCode: 1, stdout: '',
+      stderr: directoryChange.error, durationMs: Date.now() - start });
+  }
+  if (directoryChange) {
+    const rawTarget = directoryChange.target;
     const nextDir = !rawTarget || rawTarget === '~' ? ws : path.resolve(cwd, rawTarget);
     if (!fs.existsSync(nextDir) || !fs.statSync(nextDir).isDirectory()) {
       return Promise.resolve({
@@ -75,7 +97,7 @@ export function runPersistentCommand(command, { timeoutMs = 20000, useTrackedCwd
         cwd,
         exitCode: 1,
         stdout: '',
-        stderr: `Blocked: cannot cd outside active workspace (${ws})`,
+        stderr: `Blocked: cannot cd outside active workspace (${ws}). Select the project folder in the Workspace selector first.`,
         durationMs: Date.now() - start,
       });
     }

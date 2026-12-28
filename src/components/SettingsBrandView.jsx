@@ -4,7 +4,7 @@ import { apiJson } from '../lib/api.js';
 
 const ACCENT_SWATCHES = ['#d97706', '#c9a227', '#f0b429', '#b45309', '#2ea08f', '#7c3aed', '#0ea5e9'];
 
-export default function SettingsBrandView({ brand, settings, onBrandSaved, onSettingsSaved, onToast }) {
+export default function SettingsBrandView({ brand, settings, onBrandSaved, onSettingsSaved, onManageWorkspaces, onToast }) {
   const [brandForm, setBrandForm] = useState(brand);
   const [cfg, setCfg] = useState(settings);
   const [presets, setPresets] = useState([]);
@@ -87,7 +87,6 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
         temperature: Number(cfg.temperature),
         maxSteps: Number(cfg.maxSteps),
         permissionMode: cfg.permissionMode,
-        workspaceDir: cfg.workspaceDir,
         enableHooks: Boolean(cfg.enableHooks),
         enableSubagents: Boolean(cfg.enableSubagents),
         apiKeys: keyInputs,
@@ -424,27 +423,11 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
             </div>
 
             <div className="field">
-              <label>Workspace Folder Path</label>
-              <div className="row-gap" style={{ flexWrap: 'nowrap' }}>
-                <input
-                  className="input mono"
-                  value={cfg.workspaceDir || './sample-workspace'}
-                  onChange={(e) => setCfg({ ...cfg, workspaceDir: e.target.value })}
-                />
-                {window.desktopAPI?.selectFolder && (
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ whiteSpace: 'nowrap' }}
-                    onClick={async () => {
-                      const picked = await window.desktopAPI.selectFolder();
-                      if (picked) setCfg((prev) => ({ ...prev, workspaceDir: picked }));
-                    }}
-                  >
-                    Browse…
-                  </button>
-                )}
-              </div>
+              <label htmlFor="current-workspace-path">Workspace Folder Path</label>
+              <input id="current-workspace-path" className="input mono"
+                value={settings.resolvedWorkspaceDir || settings.workspaceDir || './sample-workspace'} readOnly />
+              <button type="button" className="btn-secondary" onClick={onManageWorkspaces}>Manage workspaces in sidebar</button>
+              <small>Use the workspace selector to open or create a project folder.</small>
             </div>
 
             <div className="field">

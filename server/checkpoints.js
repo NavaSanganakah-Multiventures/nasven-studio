@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DATA_DIR, resolveWorkspaceDir } from './store.js';
+import { DATA_DIR, resolveWorkspaceDir, sameWorkspace } from './store.js';
 
 const CP_DIR = path.join(DATA_DIR, 'checkpoints');
 
@@ -50,7 +50,7 @@ function safeResolveInWorkspace(relPath) {
 export function recordCheckpoint({ convId, messageId, relPath, action }) {
   if (!convId || !relPath) return null;
   try {
-    const { resolved, rel } = safeResolveInWorkspace(relPath);
+    const { ws, resolved, rel } = safeResolveInWorkspace(relPath);
     const existed = fs.existsSync(resolved);
     let previousContent = null;
     if (existed) {
@@ -64,6 +64,7 @@ export function recordCheckpoint({ convId, messageId, relPath, action }) {
       convId,
       messageId: messageId || null,
       path: rel,
+      workspaceDir: ws,
       action: action || (existed ? 'updated' : 'created'),
       existed,
       previousContent,
@@ -88,6 +89,9 @@ export function restoreCheckpoint(convId, checkpointId) {
   const idx = list.findIndex((c) => c.id === checkpointId);
   if (idx === -1) throw new Error('Checkpoint not found');
   const cp = list[idx];
+  if (!cp.workspaceDir || !sameWorkspace(cp.workspaceDir, resolveWorkspaceDir())) {
+    throw new Error('Checkpoint belongs to another or unknown workspace. Review the original file before restoring.');
+  }
   const { resolved } = safeResolveInWorkspace(cp.path);
 
   if (!cp.existed) {

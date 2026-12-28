@@ -80,6 +80,12 @@ In **Settings & Brand**, configure and save your primary provider and any fallba
 
 Cloudflare AI Gateway is available as its own preset. Use the authenticated gateway URL `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat`, its token and your configured model ID, e.g. `dynamic/my-route`. Set provider keys and budgets in Cloudflare first; Studio does not assume the route is free. See [Cloudflare dynamic routes](https://developers.cloudflare.com/ai-gateway/features/routing/dynamic-routing/usage/). Gateway test validates configuration locally only; verify live inference separately.
 
+## Multiple workspaces
+
+The sidebar lists saved workspace folders. Browse to an existing project, or enter a folder path and choose Open / create. Each workspace has its own conversation list; switching roots requires the current agent turn to finish or stop first. Older conversations without workspace metadata are attached to the previously selected folder on the first switch, preserving history. Checkpoint restore is restricted to files in the original recorded workspace; unbound legacy checkpoints are retained but cannot be automatically restored.
+
+For an existing Git clone, select the clone's root directory rather than attempting to change to it from the sample workspace. Use a separate cd command for subfolders inside the selected root.
+
 ## Security Notes
 
 - API keys are stored only inside `config/settings.json` (on Desktop: inside `%APPDATA%\<AppName>\workspace-data\config\settings.json`) and are never sent raw to the renderer.

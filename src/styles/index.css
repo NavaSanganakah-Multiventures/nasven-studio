@@ -1725,3 +1725,9 @@ button.status-item:hover {
   .studio-workbench .conv-del { opacity: 1; }
   .conversation-search input { font-size: 16px; }
 }
+
+.workspace-switcher { display: grid; gap: 7px; margin: 4px 11px 8px; min-width: 0; }
+.workspace-switcher label { color: var(--text-muted); font-size: 11px; }
+.workspace-switcher .select, .workspace-switcher .input { min-width: 0; width: 100%; }
+.workspace-create { display: grid; gap: 5px; }
+.workspace-create .row-gap { flex-wrap: wrap; }
