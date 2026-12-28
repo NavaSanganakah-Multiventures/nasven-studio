@@ -1,0 +1,63 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'server/**'
+      - 'src/**'
+      - 'extensions/**'
+      - 'scripts/termux/**'
+      - 'package*.json'
+      - '.github/workflows/build-android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK components
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Install dependencies and run tests
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+      - name: Download verified Termux bootstrap
+        run: |
+          curl --fail --location --retry 3 'https://github.com/termux/termux-packages/releases/download/bootstrap-2026.12.27-r1%2Bapt.android-7/bootstrap-aarch64.zip' -o "$RUNNER_TEMP/bootstrap-aarch64.zip"
+          echo '92cdf1e22687cf116b5d8faac6748c47afc3ebd29ec3d7e8c7502a107aa46554  '"$RUNNER_TEMP/bootstrap-aarch64.zip" | sha256sum --check
+      - name: Build and verify APK
+        env:
+          OUT: ${{ runner.temp }}/nasven-apk
+          BOOTSTRAP: ${{ runner.temp }}/bootstrap-aarch64.zip
+          INSTALLER: ${{ runner.temp }}/studio.sh
+        run: |
+          bash scripts/termux/package.sh "$INSTALLER"
+          bash android/embedded/build.sh
+          (cd android/embedded && bash tests/check-packages.sh)
+          (cd android/embedded && python3 tests/backend.py "$OUT/assets")
+          (cd android/embedded && javac -d "$OUT/check" Bootstrap.java tests/Check.java && java -cp "$OUT/check" app.nasven.Check "$OUT" "$OUT/assets/termux.zip")
+          java -jar "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify "$OUT/Nasven-Embedded.apk"
+          sha256sum "$OUT/Nasven-Embedded.apk" > "$OUT/Nasven-Embedded.apk.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nasven-studio-android-apk
+          path: |
+            ${{ runner.temp }}/nasven-apk/Nasven-Embedded.apk
+            ${{ runner.temp }}/nasven-apk/Nasven-Embedded.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
