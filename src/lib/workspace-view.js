@@ -1,6 +1,6 @@
 export function filterConversations(conversations, query) {
-  const needle = String(query || '').trim().toLocaleLowerCase();
-  return needle ? conversations.filter(c => String(c.title || 'Untitled').toLocaleLowerCase().includes(needle)) : conversations;
+  const needle = String(query || '').trim().toLowerCase();
+  return needle ? conversations.filter(c => String(c.title || 'Untitled').toLowerCase().includes(needle)) : conversations;
 }
 
 export function summarizeWorkspace(conversation, activityLog = []) {

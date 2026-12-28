@@ -248,61 +248,38 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
   return (
     <aside className={`aux-pane ${mobileOpen ? 'mobile-open' : ''}`}>
       <div className="aux-heading"><span>Workspace</span><small>Inspect & review</small></div>
-      <div className="aux-tabs" aria-label="Workspace panels">
-        <button type="button" className={`aux-tab ${activeTab === 'overview' ? 'active' : ''}`} aria-pressed={activeTab === 'overview'} onClick={() => setActiveTab('overview')}>
-          <LayoutGrid size={13} /> Overview
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'artifacts' ? 'active' : ''}`}
-          aria-pressed={activeTab === 'artifacts'}
-          onClick={() => setActiveTab('artifacts')}
-        >
-          <Layers size={13} /> Artifacts {artifacts.length > 0 && `(${artifacts.length})`}
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'files' ? 'active' : ''}`}
-          aria-pressed={activeTab === 'files'}
-          onClick={() => setActiveTab('files')}
-        >
-          <GitCompare size={13} /> Review & files
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'activity' ? 'active' : ''}`}
-          aria-pressed={activeTab === 'activity'}
-          onClick={() => setActiveTab('activity')}
-        >
-          <Activity size={13} /> Activity {activityLog.length > 0 && `(${activityLog.length})`}
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'subagents' ? 'active' : ''}`}
-          aria-pressed={activeTab === 'subagents'}
-          onClick={() => setActiveTab('subagents')}
-        >
-          <Cpu size={13} /> Subagents {subagents.length > 0 && `(${subagents.length})`}
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'tasks' ? 'active' : ''}`}
-          aria-pressed={activeTab === 'tasks'}
-          onClick={() => setActiveTab('tasks')}
-        >
-          <ListChecks size={13} /> Mission
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'terminal' ? 'active' : ''}`}
-          aria-pressed={activeTab === 'terminal'}
-          onClick={() => setActiveTab('terminal')}
-        >
-          <Terminal size={13} /> Terminal
-        </button>
+      <div className="aux-tabs" role="tablist" aria-label="Workspace panels" onKeyDown={(event) => {
+        const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'));
+        const current = tabs.indexOf(event.target);
+        if (current < 0) return;
+        let next;
+        if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+        else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = tabs.length - 1;
+        else return;
+        event.preventDefault();
+        tabs[next].focus();
+        tabs[next].click();
+      }}>
+        {[
+          ['overview', LayoutGrid, 'Overview'],
+          ['artifacts', Layers, `Artifacts${artifacts.length ? ` (${artifacts.length})` : ''}`],
+          ['files', GitCompare, 'Review & files'],
+          ['activity', Activity, `Activity${activityLog.length ? ` (${activityLog.length})` : ''}`],
+          ['subagents', Cpu, `Subagents${subagents.length ? ` (${subagents.length})` : ''}`],
+          ['tasks', ListChecks, 'Mission'],
+          ['terminal', Terminal, 'Terminal'],
+        ].map(([tab, Icon, label]) => (
+          <button key={tab} type="button" id={`workspace-tab-${tab}`} role="tab" aria-selected={activeTab === tab}
+            aria-controls="workspace-panel" tabIndex={activeTab === tab ? 0 : -1}
+            className={`aux-tab ${activeTab === tab ? 'active' : ''}`} onClick={() => setActiveTab(tab)}>
+            <Icon size={13} aria-hidden="true" /> {label}
+          </button>
+        ))}
       </div>
 
-      <div className="aux-content">
+      <div className="aux-content" id="workspace-panel" role="tabpanel" aria-labelledby={`workspace-tab-${activeTab}`} tabIndex={0}>
         {activeTab === 'overview' && (
           <div className="studio-overview">
             <section className="overview-card" aria-label="Mission overview">

@@ -322,7 +322,7 @@ export default function ChatView({
                     key={p.title}
                     type="button"
                     className="prompt-card"
-                    onClick={() => { setInput(p.title); inputRef.current?.focus(); }}
+                    onClick={() => { setInput(p.title); setShowSlash(false); setMentionQuery(null); inputRef.current?.focus(); }}
                   >
                     <strong>
                       {p.icon} {p.title}

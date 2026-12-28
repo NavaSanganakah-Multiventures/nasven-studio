@@ -1710,3 +1710,7 @@ button.status-item:hover {
   .studio-workbench .nav-item { white-space: nowrap; overflow: hidden; font-size: 11px; gap: 5px; }
   .studio-workbench .nav-badge { display: none; }
 }
+.studio-workbench .conv-item { padding: 2px 4px 2px 6px; }
+.conv-open { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 6px 2px; border: 0; background: transparent; font-size: 12.5px; text-align: left; color: inherit; }
+.studio-workbench .conv-del { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 28px; }
+@media (hover: none), (pointer: coarse) { .studio-workbench .conv-del { opacity: 1; } }

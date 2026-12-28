@@ -75,6 +75,7 @@ export default function App() {
   const [activityLog, setActivityLog] = useState([]);
   const [runStatus, setRunStatus] = useState('');
   const abortRef = useRef(null);
+  const sidebarToggleRef = useRef(null);
 
   const pushActivity = useCallback((entry) => {
     setActivityLog((prev) => [...prev.slice(-199), { id: crypto.randomUUID(), ts: Date.now(), ...entry }]);
@@ -189,6 +190,7 @@ export default function App() {
       body: JSON.stringify({ title: 'New Conversation' }),
     });
     setActiveConv(created);
+    setConversationQuery('');
     await refreshConvList();
     setPage('workspace');
     setActivityLog([]);
@@ -503,7 +505,7 @@ export default function App() {
             <div className="brand-name">{brand.appName}</div>
             <div className="brand-tagline">{brand.tagline}</div>
           </div>
-          <button type="button" className="icon-btn sidebar-close" aria-label="Close sidebar" title="Close sidebar" onClick={() => setSidebarOpen(false)}><PanelLeftClose size={16} /></button>
+          <button type="button" className="icon-btn sidebar-close" aria-label="Close sidebar" title="Close sidebar" onClick={() => { setSidebarOpen(false); sidebarToggleRef.current?.focus(); }}><PanelLeftClose size={16} /></button>
         </div>
 
         <div className="workspace-identity" title={workspacePath}>
@@ -525,7 +527,7 @@ export default function App() {
 
         <div className="sidebar-section-label">
           <span>Conversations</span>
-          <span>{convList.length}</span>
+          <span aria-live="polite" aria-atomic="true">{conversationQuery.trim() ? `${visibleConversations.length} of ${convList.length}` : convList.length}</span>
         </div>
 
         <label className="conversation-search">
@@ -535,28 +537,12 @@ export default function App() {
         <div className="conv-list">
           {visibleConversations.length === 0 && <p className="conversation-empty">{conversationQuery.trim() ? 'No matching conversations' : 'No conversations yet'}</p>}
           {visibleConversations.map((c) => (
-            <div
-              key={c.id}
-              role="button"
-              tabIndex={0}
-              aria-label={`Open conversation ${c.title || ''}`}
-              className={`conv-item ${activeConv?.id === c.id && page === 'workspace' ? 'active' : ''}`}
-              onClick={() => loadConversation(c.id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  loadConversation(c.id);
-                }
-              }}
-            >
-              <MessageSquare size={13} style={{ flexShrink: 0 }} />
-              <span className="conv-title">{c.title}</span>
-              <button
-                type="button"
-                className="conv-del"
-                title="Delete conversation"
-                onClick={(e) => handleDeleteConversation(e, c.id)}
-              >
+            <div key={c.id} className={`conv-item ${activeConv?.id === c.id && page === 'workspace' ? 'active' : ''}`}>
+              <button type="button" className="conv-open" aria-label={`Open conversation ${c.title || 'Untitled'}`} aria-current={activeConv?.id === c.id && page === 'workspace' ? 'true' : undefined} onClick={() => loadConversation(c.id)}>
+                <MessageSquare size={13} style={{ flexShrink: 0 }} />
+                <span className="conv-title">{c.title || 'Untitled'}</span>
+              </button>
+              <button type="button" className="conv-del" aria-label={`Delete conversation ${c.title || 'Untitled'}`} title="Delete conversation" onClick={(e) => handleDeleteConversation(e, c.id)}>
                 <Trash2 size={12} />
               </button>
             </div>
@@ -648,6 +634,7 @@ export default function App() {
             type="button"
             className="icon-btn"
             onClick={() => setSidebarOpen((v) => !v)}
+            ref={sidebarToggleRef}
             title="Toggle sidebar"
             aria-label="Toggle sidebar"
             aria-expanded={sidebarOpen}
