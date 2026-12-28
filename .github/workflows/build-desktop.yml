@@ -25,7 +25,14 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Check release tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $expected = "v" + (node -p "require('./package.json').version").Trim()
+          if ($env:GITHUB_REF_NAME -ne $expected) { throw "Release tag must match package version ($expected)" }
 
       - name: Verify server and Electron syntax
         run: |
@@ -57,3 +64,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: release/*.exe
+          generate_release_notes: true
