@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { apiJson, streamChat } from './lib/api.js';
 import { filterConversations } from './lib/workspace-view.js';
-import { editorSessionFor, hasUnsavedEditorWork, isDraftDirty } from './lib/editor-session.js';
+import { editorSessionFor, hasUnsavedEditorWork } from './lib/editor-session.js';
 import { startStep, finishStep, closePendingActivity, settleCompletedTurn, hookActivity } from './lib/activity.js';
 import ChatView, { SLASH_COMMANDS } from './components/ChatView.jsx';
 import AuxPane from './components/AuxPane.jsx';
@@ -225,8 +225,9 @@ export default function App() {
   const switchWorkspace = useCallback(async (folderPath) => {
     if (!folderPath?.trim() || workspaceSwitchingRef.current) return;
     if (isRunning) { showToast('Stop the current turn before switching workspace.'); return; }
-    const currentEditor = editorSessionFor(editorSessions.current, settings.resolvedWorkspaceDir || settings.workspaceDir).getSnapshot();
-    if (currentEditor.saving || currentEditor.loading) { showToast('Wait for the current file request to finish before switching workspace.'); return; }
+    const currentEditor = editorSessionFor(editorSessions.current, settings.resolvedWorkspaceDir || settings.workspaceDir);
+    const editorLease = currentEditor.beginExclusive();
+    if (!editorLease) { showToast('Wait for the current file request to finish before switching workspace.'); return; }
     workspaceSwitchingRef.current = true;
     setSwitchingWorkspace(true);
     try {
@@ -235,7 +236,7 @@ export default function App() {
       setWorkspaceDraft('');
       showToast('Workspace opened');
     } catch (err) { showToast(err.message); }
-    finally { workspaceSwitchingRef.current = false; setSwitchingWorkspace(false); }
+    finally { currentEditor.finishExclusive(editorLease); workspaceSwitchingRef.current = false; setSwitchingWorkspace(false); }
   }, [isRunning, settings.resolvedWorkspaceDir, settings.workspaceDir, applyWorkspaceSettings, showToast]);
 
   // Native menu and sidebar use the same workspace switch path.
@@ -462,22 +463,24 @@ export default function App() {
   };
 
   const handleUndo = async () => {
-    if (!activeConv) return;
+    if (!activeConv || workspaceSwitchingRef.current) return;
     const session = editorSessionFor(editorSessions.current, settings.resolvedWorkspaceDir || settings.workspaceDir);
-    const draft = session.getSnapshot();
-    if (draft.saving || draft.loading || isDraftDirty(draft)) {
-      showToast('Save or discard the current editor draft before undo.');
+    const editorLease = session.beginExclusive({ requireClean: true });
+    if (!editorLease) {
+      showToast('Save or discard the current editor draft, or wait for the current file request, before undo.');
       return;
     }
     try {
       const res = await apiJson(`/api/conversations/${activeConv.id}/undo`, { method: 'POST' });
       if (res.ok) {
-        if (session.getSnapshot().path === res.path && !isDraftDirty(session.getSnapshot())) session.close();
+        // Clearing the matching clean view prevents any pre-undo contents from
+        // being saved back. A different open file is unaffected.
+        session.finishExclusive(editorLease, { clear: session.getSnapshot().path === res.path });
         showToast(`Undid ${res.path} (${res.action})`);
       } else showToast(res.message || 'Nothing to undo');
     } catch (err) {
       showToast(err.message);
-    }
+    } finally { session.finishExclusive(editorLease); }
   };
 
   const handleSlashNavigate = (cmd) => {
@@ -829,6 +832,7 @@ export default function App() {
                 key={workspacePath}
                 conversation={activeConv}
                 editorSession={editorSessionFor(editorSessions.current, workspacePath)}
+                editorBlocked={switchingWorkspace}
                 activeTab={auxTab}
                 setActiveTab={setAuxTab}
                 onToast={showToast}
