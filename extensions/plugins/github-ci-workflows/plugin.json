@@ -1,0 +1,6 @@
+{
+  "name": "github-ci-workflows",
+  "version": "1.0.0",
+  "description": "GitHub Actions workflow review: reproduce CI locally and prepare safe branch checks, separate from deployment. Skills only \u2014 no GitHub account connected.",
+  "author": "Nasven Studio"
+}
