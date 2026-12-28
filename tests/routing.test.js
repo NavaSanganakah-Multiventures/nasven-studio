@@ -56,6 +56,7 @@ test('Cloudflare uses the authenticated compatibility endpoint and reports actua
   const originalFetch = globalThis.fetch;
   const base = 'https://gateway.ai.cloudflare.com/v1/account/gateway/compat';
   assert.throws(() => validateCloudflareBaseUrl('https://other.example/v1/account/gateway/compat'));
+  assert.equal(validateCloudflareBaseUrl(base + '/'), base);
   try {
     globalThis.fetch = async (url, options) => {
       assert.equal(url, base + '/chat/completions');

@@ -144,3 +144,29 @@ test('agent falls back mid-turn without repeating completed tools and records ac
     saveSettings({ fallbackEnabled: false, fallbackRoutes: [] });
   }
 });
+
+test('built-in subagent shares current turn fallback route without retrying exhausted primary', async () => {
+  saveSettings({ provider: 'custom', model: 'first', baseUrl: 'http://127.0.0.1:4101/v1',
+    fallbackEnabled: true, fallbackRoutes: [{ provider: 'groq', model: 'second' }],
+    apiKeys: { groq: 'fixture' }, enableHooks: false, activeAgent: 'builtin', enableSubagents: true,
+    activeMode: 'code', permissionMode: 'ask', maxSteps: 4 });
+  const conv = createConversation('Subagent routing fixture'), calls = [], events = [];
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    calls.push(body.model);
+    if (calls.length === 1) return new Response('rate limit', { status: 429 });
+    if (calls.length === 2) return new Response(JSON.stringify({ choices: [{ message: tool('spawn_subagent', { role: 'Reviewer', task: 'Inspect fixture', agent: 'builtin' }, 'sub') }] }));
+    if (calls.length === 3) return new Response(JSON.stringify({ choices: [{ message: { content: 'Subagent summary.' } }] }));
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'Done.' } }] }));
+  };
+  try {
+    await runAgentTurn({ convId: conv.id, userMessage: 'Inspect fixture', sendEvent(event, data) { events.push({ event, data }); } });
+    assert.deepEqual(calls, ['first', 'second', 'second', 'second']);
+    assert.equal(events.filter(e => e.event === 'provider_fallback').length, 1);
+    assert.equal(terminals(events).at(-1).event, 'done');
+    assert.equal(getConversation(conv.id).subagents.at(-1).summary, 'Subagent summary.');
+  } finally {
+    globalThis.fetch = originalFetch;
+    saveSettings({ fallbackEnabled: false, fallbackRoutes: [] });
+  }
+});

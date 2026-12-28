@@ -169,17 +169,24 @@ export function getProviderPreset(providerId) {
   return PROVIDER_PRESETS[providerId] || PROVIDER_PRESETS.demo;
 }
 
+function normalizeBaseUrl(input) {
+  const value = String(input || '').trim();
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
 export function resolveProviderBaseUrl(settings, providerId = settings.provider) {
   const preset = getProviderPreset(providerId);
   const override = settings.providerBaseUrls?.[providerId];
   if (override && String(override).trim()) {
-    return String(override).trim().replace(/\/+$/, '');
+    return normalizeBaseUrl(override);
   }
   if (providerId === 'ollama' && settings.ollamaUrl) {
-    return String(settings.ollamaUrl).trim().replace(/\/+$/, '');
+    return normalizeBaseUrl(settings.ollamaUrl);
   }
   if (providerId === 'custom' && settings.baseUrl) {
-    return String(settings.baseUrl).trim().replace(/\/+$/, '');
+    return normalizeBaseUrl(settings.baseUrl);
   }
   return preset.defaultBaseUrl;
 }
@@ -194,7 +201,7 @@ export function resolveProviderApiKey(settings, providerId = settings.provider) 
 }
 
 export function validateCloudflareBaseUrl(baseUrl) {
-  const value = String(baseUrl || '').trim().replace(/\/+$/, '');
+  const value = normalizeBaseUrl(baseUrl);
   if (!/^https:\/\/gateway\.ai\.cloudflare\.com\/v1\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+\/compat$/.test(value)) {
     throw new Error('Cloudflare Gateway URL must be https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat');
   }

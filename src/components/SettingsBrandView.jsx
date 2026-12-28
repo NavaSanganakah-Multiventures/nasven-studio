@@ -9,6 +9,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
   const [cfg, setCfg] = useState(settings);
   const [presets, setPresets] = useState([]);
   const [fallbackText, setFallbackText] = useState('');
+  const [fallbackError, setFallbackError] = useState('');
   const [keyInputs, setKeyInputs] = useState({});
   const [liveModels, setLiveModels] = useState([]);
   const [testMsg, setTestMsg] = useState(null);
@@ -19,6 +20,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
   useEffect(() => setBrandForm(brand), [brand]);
   useEffect(() => {
     setCfg(settings);
+    setFallbackError('');
     setFallbackText((settings.fallbackRoutes || []).map(r => r.provider + ':' + r.model).join('\n'));
   }, [settings]);
 
@@ -52,6 +54,24 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
 
   const handleSaveSettings = async (e) => {
     e.preventDefault();
+    setFallbackError('');
+    let fallbackRoutes;
+    try {
+      const lines = fallbackText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      if (lines.length > 5) throw new Error('Specify at most five fallback routes.');
+      fallbackRoutes = lines.map(line => {
+        const separator = line.indexOf(':');
+        const provider = line.slice(0, separator).trim();
+        const model = line.slice(separator + 1).trim();
+        if (separator < 1 || !presets.some(p => p.id === provider && p.id !== 'demo') || !model || model.length > 200) {
+          throw new Error('Each fallback requires a supported non-demo provider and model ID (provider:model).');
+        }
+        return { provider, model };
+      });
+    } catch (err) {
+      setFallbackError(err.message);
+      return;
+    }
     try {
       const payload = {
         provider: cfg.provider,
@@ -59,11 +79,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
         baseUrl: cfg.baseUrl,
         providerBaseUrls: cfg.providerBaseUrls || {},
         fallbackEnabled: cfg.fallbackEnabled === true,
-        fallbackRoutes: fallbackText.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
-          const separator = line.indexOf(':');
-          if (separator < 1) throw new Error('Each fallback must be provider:model.');
-          return { provider: line.slice(0, separator).trim(), model: line.slice(separator + 1).trim() };
-        }),
+        fallbackRoutes,
         ollamaUrl: cfg.ollamaUrl,
         temperature: Number(cfg.temperature),
         maxSteps: Number(cfg.maxSteps),
@@ -81,7 +97,8 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
       setKeyInputs({});
       onToast?.('Engine settings saved!');
     } catch (err) {
-      onToast?.(err.message);
+      if (/fallback/i.test(err.message)) setFallbackError(err.message);
+      else onToast?.(err.message);
     }
   };
 
@@ -392,12 +409,14 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                   onChange={e => setCfg({ ...cfg, fallbackEnabled: e.target.checked })} />
                 {' '}Automatic model fallback (built-in agent)
               </label>
-              <p className="muted">Opt in to send conversation and workspace context to your listed providers if the current model is unavailable or rate-limited. Configure only providers you trust and models whose billing you have checked.</p>
+              <p id="fallback-consent" className="routing-help">Opt in to send conversation and workspace context to your listed providers if the current model is unavailable or rate-limited. Configure only providers you trust and models whose billing you have checked.</p>
               <label htmlFor="fallback-routes">Fallback order (one provider:model per line; up to 5)</label>
               <textarea id="fallback-routes" className="textarea mono" rows={5}
-                value={fallbackText} onChange={e => setFallbackText(e.target.value)}
+                aria-invalid={Boolean(fallbackError)} aria-describedby={fallbackError ? "fallback-consent fallback-help fallback-error" : "fallback-consent fallback-help"}
+                value={fallbackText} onChange={e => { setFallbackText(e.target.value); setFallbackError(''); }}
                 placeholder={'kilo:kilo-auto/free\ncloudflare:dynamic/my-route\nollama:qwen2.5-coder'} />
-              <small>Configure each provider's key and endpoint before enabling fallback. A gateway's own routing can incur charges; set Cloudflare budget limits. Authentication, billing and invalid-request errors stop rather than switch.</small>
+              <small id="fallback-help">Configure each provider's key and endpoint before enabling fallback. A gateway's own routing can incur charges; set Cloudflare budget limits. Authentication, billing and invalid-request errors stop rather than switch.</small>
+              {fallbackError && <span id="fallback-error" className="routing-error" role="alert">{fallbackError}</span>}
             </div>
 
             <div className="field">

@@ -484,6 +484,8 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
                   ],
                   tools: [],
                   signal: controller.signal,
+                  routingState,
+                  onFallback: event => sendEvent('provider_fallback', event),
                 });
                 return subRes.text || 'Subagent completed task.';
               },
