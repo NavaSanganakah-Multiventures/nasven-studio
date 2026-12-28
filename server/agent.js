@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { runExternalAgentTurn, stopExternalAgent } from './acpClient.js';
 import { discoverAll, runLifecycleHooks } from './customizations.js';
 import { callLLM } from './llm.js';
+import { createRoutingState } from './routing.js';
 import { getAllConnectedMcpTools } from './mcpClient.js';
 import { getMode } from './modes.js';
 import { formatRepoContextForPrompt } from './repoContext.js';
@@ -106,6 +107,7 @@ function buildConversationMessagesForLLM(conv) {
       out.push({
         role: 'assistant',
         content: m.content || '',
+        routeProvider: m.routeProvider || m.provider, routeModel: m.routeModel || m.model,
         ...(Array.isArray(m.geminiParts) ? { geminiParts: m.geminiParts } : {}),
         toolCalls: (m.toolCalls || []).map((tc) => ({
           id: tc.id,
@@ -121,6 +123,7 @@ function buildConversationMessagesForLLM(conv) {
             role: 'tool',
             toolCallId: tc.id,
             name: tc.name,
+            routeProvider: m.routeProvider || m.provider, routeModel: m.routeModel || m.model,
             ...(tc.geminiId ? { geminiId: tc.geminiId } : {}),
             content: typeof tc.result === 'string' ? tc.result : JSON.stringify(tc.result),
           });
@@ -307,6 +310,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
   // Keep earlier conversation checklists intact for the user to reference.
   let turnChecklist = null;
   try {
+    const routingState = createRoutingState(settings);
     for (let stepIdx = 0; stepIdx < maxSteps; stepIdx++) {
       if (controller.signal.aborted) break;
       stepsUsed = stepIdx + 1;
@@ -320,6 +324,8 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
         messages: llmMessages,
         tools,
         signal: controller.signal,
+        routingState,
+        onFallback: event => sendEvent('provider_fallback', event),
       });
 
       const assistantMsg = {
@@ -330,8 +336,10 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
         ...(Array.isArray(response.geminiParts) ? { geminiParts: response.geminiParts } : {}),
         toolCalls: [],
         createdAt: new Date().toISOString(),
-        provider: settings.provider,
-        model: settings.model,
+        provider: response.route.actualProvider || response.route.provider,
+        model: response.route.actualModel || response.route.model,
+        routeProvider: response.route.provider,
+        routeModel: response.route.model,
         mode: mode.id,
       };
 
@@ -360,6 +368,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
       llmMessages.push({
         role: 'assistant',
         content: assistantMsg.content,
+        routeProvider: assistantMsg.routeProvider, routeModel: assistantMsg.routeModel,
         ...(Array.isArray(response.geminiParts) ? { geminiParts: response.geminiParts } : {}),
         toolCalls,
       });
@@ -475,6 +484,8 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
                   ],
                   tools: [],
                   signal: controller.signal,
+                  routingState,
+                  onFallback: event => sendEvent('provider_fallback', event),
                 });
                 return subRes.text || 'Subagent completed task.';
               },
@@ -513,6 +524,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
           role: 'tool',
           toolCallId: tc.id,
           name: tc.name,
+          routeProvider: assistantMsg.routeProvider, routeModel: assistantMsg.routeModel,
           ...(tc.geminiId ? { geminiId: tc.geminiId } : {}),
           content: JSON.stringify(callRecord.result),
         });

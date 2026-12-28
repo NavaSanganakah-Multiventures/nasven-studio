@@ -4,14 +4,25 @@ import {
   getProviderPreset,
   resolveProviderApiKey,
   resolveProviderBaseUrl,
+  validateCloudflareBaseUrl,
 } from './providers.js';
+import { createRoutingState, providerHttpError, runWithFallback } from './routing.js';
 
 /**
  * Multi-provider LLM adapter using native fetch (zero external SDK lock-in).
  * Supports Gemini, Kilo AI Gateway, OpenCode, OpenRouter, Groq, OpenAI, Anthropic, Ollama, LM Studio, Custom & Demo.
  * Returns normalized response: { text, thinking, toolCalls: [{ id, name, args }], usage }
  */
-export async function callLLM({ settings, systemPrompt, messages, tools, signal }) {
+export async function callLLM({ settings, systemPrompt, messages, tools, signal, routingState, onFallback }) {
+  return runWithFallback({
+    state: routingState || createRoutingState(settings),
+    signal,
+    onFallback,
+    attempt: route => callProvider({ settings: { ...settings, ...route }, systemPrompt, messages, tools, signal }),
+  });
+}
+
+async function callProvider({ settings, systemPrompt, messages, tools, signal }) {
   const provider = settings.provider || 'demo';
   const preset = getProviderPreset(provider);
 
@@ -105,7 +116,12 @@ async function callGemini({ settings, systemPrompt, messages, tools, signal }) {
   const model = settings.model || 'gemini-2.5-flash';
   const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const contents = buildGeminiContents(messages);
+  const contents = buildGeminiContents(messages.map(message => {
+    if (!message.routeProvider || (message.routeProvider === 'gemini' && message.routeModel === model)) return message;
+    const { geminiParts, geminiId, ...plain } = message;
+    if (plain.toolCalls) plain.toolCalls = plain.toolCalls.map(({ thoughtSignature, geminiId, ...call }) => call);
+    return plain;
+  }));
 
   const functionDeclarations = tools.map((t) => ({
     name: t.name,
@@ -130,8 +146,7 @@ async function callGemini({ settings, systemPrompt, messages, tools, signal }) {
   });
 
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API ${res.status}: ${errText.slice(0, 400)}`);
+    throw await providerHttpError('Gemini', res);
   }
 
   const data = await res.json();
@@ -167,11 +182,14 @@ async function callOpenAI({ settings, systemPrompt, messages, tools, signal, pro
   if (preset.requiresKey && !apiKey) {
     throw new Error(`${preset.label} API key missing. Add it in Settings & Brand.`);
   }
-  const base = resolveProviderBaseUrl(settings, providerId);
+  const base = providerId === 'cloudflare'
+    ? validateCloudflareBaseUrl(resolveProviderBaseUrl(settings, providerId))
+    : resolveProviderBaseUrl(settings, providerId);
   if (!base) {
     throw new Error(`${preset.label} Base URL is required. Configure it in Settings & Brand.`);
   }
   const model = settings.model || preset.defaultModel;
+  if (!model) throw new Error(`${preset.label} model ID is required.`);
 
   const oaiMessages = [{ role: 'system', content: systemPrompt }];
   for (const m of messages) {
@@ -215,7 +233,11 @@ async function callOpenAI({ settings, systemPrompt, messages, tools, signal, pro
   };
 
   const headers = { 'Content-Type': 'application/json' };
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  if (apiKey) {
+    // Cloudflare's native fetch example explicitly uses this authenticated gateway header.
+    if (providerId === 'cloudflare') headers['cf-aig-authorization'] = `Bearer ${apiKey}`;
+    else headers.Authorization = `Bearer ${apiKey}`;
+  }
   if (providerId === 'openrouter') {
     headers['HTTP-Referer'] = 'https://github.com/NavaSanganakah-Multiventures/nasven-studio';
     headers['X-Title'] = 'Nasven Studio';
@@ -224,12 +246,13 @@ async function callOpenAI({ settings, systemPrompt, messages, tools, signal, pro
   const res = await fetch(`${base}/chat/completions`, {
     method: 'POST',
     headers,
+    ...(providerId === 'cloudflare' ? { redirect: 'error' } : {}),
     body: JSON.stringify(body),
     signal: combineSignal(signal),
   });
 
   if (!res.ok) {
-    throw new Error(`${preset.label} API ${res.status}: ${(await res.text()).slice(0, 400)}`);
+    throw await providerHttpError(preset.label, res);
   }
 
   const data = await res.json();
@@ -252,6 +275,10 @@ async function callOpenAI({ settings, systemPrompt, messages, tools, signal, pro
     text: msg.content || '',
     thinking: msg.reasoning_content || '',
     toolCalls,
+    ...(providerId === 'cloudflare' ? { route: {
+      actualProvider: res.headers.get('cf-aig-provider') || null,
+      actualModel: res.headers.get('cf-aig-model') || data.model || null,
+    } } : {}),
   };
 }
 
@@ -309,7 +336,7 @@ async function callAnthropic({ settings, systemPrompt, messages, tools, signal }
   });
 
   if (!res.ok) {
-    throw new Error(`Anthropic API ${res.status}: ${(await res.text()).slice(0, 400)}`);
+    throw await providerHttpError('Anthropic', res);
   }
 
   const data = await res.json();
@@ -363,7 +390,7 @@ async function callOllama({ settings, systemPrompt, messages, tools, signal }) {
   });
 
   if (!res.ok) {
-    throw new Error(`Ollama ${res.status}: ${(await res.text()).slice(0, 400)}`);
+    throw await providerHttpError('Ollama', res);
   }
 
   const data = await res.json();

@@ -254,6 +254,10 @@ export default function App() {
             const label = `Step ${data.step || ''} · thinking…`.trim();
             setRunStatus(label);
             setActivityLog((prev) => startStep(prev, data.step, (entry) => ({ id: crypto.randomUUID(), ts: Date.now(), ...entry })));
+          } else if (event === 'provider_fallback') {
+            const label = `Model fallback: ${data.from.provider}/${data.from.model} → ${data.to.provider}/${data.to.model} (HTTP ${data.status}${data.reason ? ': ' + data.reason : ''}${data.code ? ', ' + data.code : ''}${data.retryAfter ? ', retry after ' + data.retryAfter : ''})`;
+            setRunStatus(label);
+            pushActivity({ kind: 'status', label, status: 'info' });
           } else if (event === 'step_finished') {
             setActivityLog((prev) => finishStep(prev, data.step, data.status));
           } else if (event === 'thinking') {
