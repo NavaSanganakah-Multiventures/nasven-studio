@@ -88,7 +88,7 @@ For an existing Git clone, select the clone's root directory rather than attempt
 
 ## Continuing incomplete tasks
 
-If a built-in agent reaches its bounded turn limit, has unfinished checklist items, or returns no final answer, the latest incomplete message offers **Continue task**. It is an explicit user action, preserves the prior recorded checklist and results, and runs one new turn under the existing step and permission settings. Repeated deterministic directory failures stop early with actionable guidance instead of wasting remaining model calls. If the project is outside the current workspace, select the project folder and start a conversation there; Studio does not automatically change workspace boundaries or replay completed tools; continuation passes the existing results to the model and instructs it not to redo completed work.
+If a built-in agent reaches its bounded turn limit, has unfinished checklist items, or returns no final answer, the latest resumable incomplete message offers **Continue task**. It is an explicit user action, preserves the recorded checklist and results, and runs one new turn under the existing step and permission settings. Repeated deterministic directory failures stop early with actionable guidance instead of wasting remaining model calls. A workspace mismatch is not resumable in the wrong project: select the intended folder using the workspace controls and start a conversation there. Studio does not automatically change workspace boundaries or replay completed tools; continuation passes the existing results to the model and instructs it not to redo completed work.
 
 ## Security Notes
 
