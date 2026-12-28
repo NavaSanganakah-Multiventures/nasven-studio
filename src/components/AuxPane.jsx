@@ -57,6 +57,12 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
   const subagents = conversation?.subagents || [];
   const steps = conversation?.steps || [];
   const summary = summarizeWorkspace(conversation, activityLog);
+  const tabsRef = React.useRef(null);
+  const openOverviewTab = (tab) => {
+    // Focus a persistent tab before the overview shortcut is unmounted.
+    tabsRef.current?.querySelector(`#workspace-tab-${tab}`)?.focus();
+    setActiveTab(tab);
+  };
 
   useEffect(() => {
     if (artifacts.length > 0 && !artifacts.some((a) => a.id === selectedArtId)) {
@@ -248,7 +254,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
   return (
     <aside className={`aux-pane ${mobileOpen ? 'mobile-open' : ''}`}>
       <div className="aux-heading"><span>Workspace</span><small>Inspect & review</small></div>
-      <div className="aux-tabs" role="tablist" aria-label="Workspace panels" onKeyDown={(event) => {
+      <div className="aux-tabs" ref={tabsRef} role="tablist" aria-label="Workspace panels" onKeyDown={(event) => {
         const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'));
         const current = tabs.indexOf(event.target);
         if (current < 0) return;
@@ -288,7 +294,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                 <div style={{ width: `${summary.total ? Math.round(summary.done / summary.total * 100) : 0}%` }} />
               </div>
               <p>{summary.total ? `${summary.total - summary.done} checklist items remaining` : 'A checklist appears when the agent records a plan.'}</p>
-              <button type="button" className="overview-link" onClick={() => setActiveTab('tasks')}>View mission <ChevronRight size={15} /></button>
+              <button type="button" className="overview-link" onClick={() => openOverviewTab('tasks')}>View mission <ChevronRight size={15} /></button>
             </section>
             <section className="overview-card" aria-label="Workspace tools">
               <div className="overview-card-header"><LayoutGrid size={17} /><strong>Workspace tools</strong></div>
@@ -299,7 +305,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                 ['artifacts', Layers, 'Artifacts', `${summary.artifacts} created`],
                 ['subagents', Cpu, 'Subagents', `${summary.subagents} in this conversation`],
               ].map(([tab, Icon, label, detail]) => (
-                <button key={tab} type="button" className="overview-tool" onClick={() => setActiveTab(tab)}>
+                <button key={tab} type="button" className="overview-tool" onClick={() => openOverviewTab(tab)}>
                   <Icon size={17} aria-hidden="true" /><span><strong>{label}</strong><small>{detail}</small></span><ChevronRight size={15} aria-hidden="true" />
                 </button>
               ))}
@@ -307,7 +313,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
             <section className="overview-card" aria-label="Recent activity">
               <div className="overview-card-header"><Activity size={17} /><strong>Recent activity</strong></div>
               {summary.recent.length ? summary.recent.map(entry => <div key={entry.id} className="overview-activity"><span>{entry.label}</span><span className={`overview-status ${entry.status}`}>{entry.status}</span></div>) : <p>No activity in this session yet.</p>}
-              <button type="button" className="overview-link" onClick={() => setActiveTab('activity')}>Open activity timeline <ChevronRight size={15} /></button>
+              <button type="button" className="overview-link" onClick={() => openOverviewTab('activity')}>Open activity timeline <ChevronRight size={15} /></button>
             </section>
           </div>
         )}
