@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Eye, Moon, Palette, PlugZap, RefreshCw, Save, Server, Sun } from 'lucide-react';
+import { CheckCircle2, Eye, Moon, Palette, PlugZap, RefreshCw, Save, Server, Sparkles, Sun } from 'lucide-react';
 import { apiJson } from '../lib/api.js';
 
-const ACCENT_SWATCHES = ['#2ea08f', '#2f81f7', '#0ea5e9', '#10b981', '#d97706', '#e11d48'];
+const ACCENT_SWATCHES = ['#d97706', '#c9a227', '#f0b429', '#b45309', '#2ea08f', '#7c3aed', '#0ea5e9'];
 
 export default function SettingsBrandView({ brand, settings, onBrandSaved, onSettingsSaved, onToast }) {
   const [brandForm, setBrandForm] = useState(brand);
@@ -199,7 +199,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 ))}
                 <input
                   type="color"
-                  value={brandForm.accentColor || '#2ea08f'}
+                  value={brandForm.accentColor || '#d97706'}
                   onChange={(e) => setBrandForm({ ...brandForm, accentColor: e.target.value })}
                   style={{ width: 32, height: 26, border: 'none', background: 'transparent', cursor: 'pointer' }}
                 />
@@ -221,6 +221,13 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                   onClick={() => setBrandForm({ ...brandForm, theme: 'light' })}
                 >
                   <Sun size={13} /> Light
+                </button>
+                <button
+                  type="button"
+                  className={`btn-secondary ${brandForm.theme === 'vedic' ? 'pill accent' : ''}`}
+                  onClick={() => setBrandForm({ ...brandForm, theme: 'vedic', accentColor: brandForm.accentColor || '#d97706' })}
+                >
+                  <Sparkles size={13} /> Vedic
                 </button>
               </div>
             </div>

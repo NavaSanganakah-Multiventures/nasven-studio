@@ -1,10 +1,11 @@
 {
   "appName": "Nasven Studio",
   "shortName": "Nasven",
-  "tagline": "Your Own Modular AI Agent Workspace",
+  "tagline": "Vedic Science × Modular AI Agent Workspace",
   "logoMark": "N",
-  "accentColor": "#2ea08f",
+  "accentColor": "#d97706",
   "theme": "dark",
+  "motifEnabled": true,
   "configDirName": ".nasven",
   "assistantPersona": "You are {appName}, a capable, careful, and helpful AI coding agent working inside the user's workspace. Use available tools to inspect files, make precise edits, run commands, load skills on demand, delegate subtasks to subagents, and create artifacts when helpful.",
   "welcomeHeadline": "What would you like to build today?",

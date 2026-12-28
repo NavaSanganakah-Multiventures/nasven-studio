@@ -46,7 +46,7 @@ export const EXTERNAL_AGENTS = [
     altCommands: ['kilocode'],
     protocol: 'headless',
     acpArgs: ['acp'],
-    headlessArgs: (prompt) => ['--auto', prompt],
+    headlessArgs: (prompt, opts = {}) => (opts.auto === false ? [prompt] : ['--auto', prompt]),
     description: 'Kilo Code terminal agent with Code/Plan/Debug modes and 500+ Kilo Gateway models.',
     installCmd: 'npm install -g @kilocode/cli',
     docsUrl: 'https://kilo.ai/',
@@ -167,10 +167,18 @@ export async function runExternalAgentTurn({
     });
   }
 
+  // Headless CLIs cannot enforce our read-only modes — safe-stop instead of silent writes (v1.4.0)
+  if (readOnlyMode) {
+    throw new Error(
+      `${spec.name} is running via headless CLI which cannot enforce Plan/Review/Ask read-only mode. ` +
+        `Switch to Code/Debug mode, or use an ACP agent (OpenCode / Cline) for read-only turns.`
+    );
+  }
+
   return runViaHeadlessCli({
     convId,
     command: info.command,
-    args: spec.headlessArgs(prompt),
+    args: spec.headlessArgs(prompt, { auto: permissionMode === 'auto' }),
     cwd: workDir,
     isWin,
     onText,
@@ -278,6 +286,26 @@ function runViaAcp({
         } catch {
           continue;
         }
+        // Server-initiated permission request — MUST be checked before pending-response matching,
+        // because a request reusing id 1..n would otherwise be swallowed as a response (v1.4.0)
+        if (msg.method === 'session/request_permission' && msg.id !== undefined) {
+          const opts = msg.params?.options || [];
+          const rejectOpt = opts.find((o) => String(o.kind || '').includes('reject'));
+          const allowOpt = opts.find((o) => String(o.kind || '').includes('allow'));
+          const chosen = !readOnlyMode && permissionMode === 'auto' ? allowOpt : rejectOpt || null;
+          child.stdin.write(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: {
+                outcome: chosen
+                  ? { outcome: 'selected', optionId: chosen.optionId }
+                  : { outcome: 'cancelled' },
+              },
+            }) + '\n'
+          );
+          continue;
+        }
         // Response to our RPC request
         if (msg.id !== undefined && pending.has(msg.id)) {
           const p = pending.get(msg.id);
@@ -300,24 +328,6 @@ function runViaAcp({
             onToolEvent?.(upd);
           }
         }
-        // Enforce read-only and permissionMode on ACP permission requests
-        if (msg.id !== undefined && msg.method === 'session/request_permission') {
-          const opts = msg.params?.options || [];
-          const rejectOpt = opts.find((o) => String(o.kind || '').includes('reject'));
-          const allowOpt = opts.find((o) => String(o.kind || '').includes('allow'));
-          const chosen = !readOnlyMode && permissionMode === 'auto' ? allowOpt : rejectOpt || null;
-          child.stdin.write(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id: msg.id,
-              result: {
-                outcome: chosen
-                  ? { outcome: 'selected', optionId: chosen.optionId }
-                  : { outcome: 'cancelled' },
-              },
-            }) + '\n'
-          );
-        }
       }
     });
 
@@ -326,7 +336,7 @@ function runViaAcp({
         await rpcRequest('initialize', {
           protocolVersion: 1,
           clientCapabilities: {},
-          clientInfo: { name: 'nasven-studio', version: '1.1.0' },
+          clientInfo: { name: 'nasven-studio', version: '1.4.0' },
         });
         const session = await rpcRequest('session/new', { cwd, mcpServers: [] });
         const sessionId = session?.sessionId;

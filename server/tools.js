@@ -78,18 +78,89 @@ export function readWorkspaceFileRaw(relPath) {
   };
 }
 
-export function writeWorkspaceFileRaw(relPath, content) {
+export function writeWorkspaceFileRaw(relPath, content, opts = {}) {
   const full = safeWorkspacePath(relPath);
-  const before = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : '';
+  const existed = fs.existsSync(full);
+  const before = existed ? fs.readFileSync(full, 'utf8') : '';
   const after = String(content ?? '');
+  // Manual quick-editor saves get the same /undo checkpoint as agent edits (v1.4.0)
+  let cp = null;
+  if (opts.convId && existed && before !== after) {
+    cp = recordCheckpoint({ convId: opts.convId, messageId: opts.messageId, relPath, action: 'updated' });
+  }
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.writeFileSync(full, after, 'utf8');
   return {
     ok: true,
     path: relPath,
     bytes: Buffer.byteLength(after, 'utf8'),
+    checkpointId: cp?.id || null,
     ...buildUnifiedDiff(relPath, before, after),
   };
+}
+
+/**
+ * Compute the unified diff a write-ish tool WOULD produce, without touching disk.
+ * Used for the pre-approval diff preview so users approve concrete changes, not blind tool calls.
+ * Returns null when the tool has no file-preview (or the preview cannot be computed).
+ */
+export function previewWriteDiff(name, args = {}) {
+  try {
+    if (!args.path) return null;
+    const full = safeWorkspacePath(args.path);
+    const existed = fs.existsSync(full) && fs.statSync(full).isFile();
+    const before = existed ? fs.readFileSync(full, 'utf8') : '';
+    let after = null;
+    switch (name) {
+      case 'write_file':
+        after = String(args.content ?? '');
+        break;
+      case 'replace_in_file':
+        if (!existed || !before.includes(args.target)) return null;
+        after = before.replace(args.target, String(args.replacement ?? ''));
+        break;
+      case 'multi_replace_in_file': {
+        if (!existed) return null;
+        let next = before;
+        for (const e of Array.isArray(args.edits) ? args.edits : []) {
+          if (!e.target || !next.includes(e.target)) return null;
+          next = next.replace(e.target, String(e.replacement ?? ''));
+        }
+        after = next;
+        break;
+      }
+      case 'delete_file':
+        if (!existed) return null;
+        after = '';
+        break;
+      default:
+        return null;
+    }
+    if (after === null || after === before) return null;
+    const { diff, added, removed } = buildUnifiedDiff(args.path, before, after);
+    return diff ? { diff, added, removed, path: args.path } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parse `mcp__<server>__<tool>` where server/tool names may themselves contain underscores.
+ * Matches the longest known connected server name first (v1.4.0 fix for `mcp__my_server__tool`).
+ */
+export function parseMcpToolName(name, knownServerNames = []) {
+  if (!String(name).startsWith('mcp__')) return null;
+  const sorted = [...knownServerNames].sort((a, b) => b.length - a.length);
+  for (const server of sorted) {
+    const prefix = `mcp__${server}__`;
+    if (name.startsWith(prefix) && name.length > prefix.length) {
+      return { serverName: server, toolName: name.slice(prefix.length) };
+    }
+  }
+  const rest = name.slice(5);
+  const sep = rest.indexOf('__');
+  if (sep === -1) return null;
+  return { serverName: rest.slice(0, sep), toolName: rest.slice(sep + 2) };
 }
 
 export function getWorkspaceGitDiff() {
@@ -391,15 +462,13 @@ export async function executeTool(name, args = {}, context = {}) {
     );
   }
 
-  // Dynamic MCP tool dispatch
+  // Dynamic MCP tool dispatch (longest known server prefix wins — names may contain underscores)
   if (name.startsWith('mcp__')) {
-    const rest = name.slice(5);
-    const sep = rest.indexOf('__');
-    if (sep === -1) throw new Error(`Invalid MCP tool name: ${name}`);
-    const serverName = rest.slice(0, sep);
-    const toolName = rest.slice(sep + 2);
-    const res = await callMcpTool(serverName, toolName, args);
-    return { ok: true, server: serverName, tool: toolName, result: res };
+    const knownServers = getAllConnectedMcpTools().map((t) => t.serverName);
+    const parsed = parseMcpToolName(name, knownServers);
+    if (!parsed) throw new Error(`Invalid MCP tool name: ${name}`);
+    const res = await callMcpTool(parsed.serverName, parsed.toolName, args);
+    return { ok: true, server: parsed.serverName, tool: parsed.toolName, result: res };
   }
 
   switch (name) {
@@ -419,6 +488,13 @@ export async function executeTool(name, args = {}, context = {}) {
     case 'read_file': {
       const full = safeWorkspacePath(args.path);
       if (!fs.existsSync(full)) throw new Error(`File not found: ${args.path}`);
+      const stat = fs.statSync(full);
+      if (!stat.isFile()) throw new Error(`Not a file: ${args.path}`);
+      if (stat.size > 1024 * 1024) {
+        throw new Error(
+          `File too large for read_file (${Math.round(stat.size / 1024)} KB > 1024 KB): ${args.path}. Use get_file_outline or search_files instead.`
+        );
+      }
       const content = fs.readFileSync(full, 'utf8');
       const lines = content.split(/\r?\n/);
       const start = Math.max(1, Number(args.start_line) || 1);
@@ -497,9 +573,17 @@ export async function executeTool(name, args = {}, context = {}) {
       const edits = Array.isArray(args.edits) ? args.edits : [];
       if (edits.length === 0) throw new Error('edits array is required');
       let next = orig;
+      const seenTargets = new Set();
       for (let i = 0; i < edits.length; i++) {
         const { target, replacement } = edits[i];
-        if (!target || !next.includes(target)) {
+        if (!target) throw new Error(`Edit #${i + 1} target must be a non-empty string`);
+        if (seenTargets.has(target)) {
+          throw new Error(
+            `Edit #${i + 1} duplicates an earlier target in ${args.path}; combine them into one replacement with more surrounding context.`
+          );
+        }
+        seenTargets.add(target);
+        if (!next.includes(target)) {
           throw new Error(`Edit #${i + 1} target substring not found in ${args.path}`);
         }
         next = next.replace(target, String(replacement ?? ''));
@@ -668,6 +752,22 @@ export async function executeTool(name, args = {}, context = {}) {
       };
       onSubagent?.(sub);
       const files = listWorkspaceFiles('.', 40);
+      // Give subagents real context: short excerpts of the first few small text files (v1.4.0)
+      const ws = resolveWorkspaceDir();
+      let excerptBudget = 12;
+      for (const f of files) {
+        if (excerptBudget <= 0) break;
+        if (f.type !== 'file' || (f.size || 0) > 200 * 1024) continue;
+        if (/\.(png|jpe?g|gif|webp|ico|exe|dll|zip|pdf|woff2?|ttf|mp[34])$/i.test(f.path)) continue;
+        try {
+          const text = fs.readFileSync(path.join(ws, f.path), 'utf8');
+          if (text.includes('\0')) continue;
+          f.excerpt = text.slice(0, 1500);
+          excerptBudget--;
+        } catch {
+          // ignore unreadable/binary files
+        }
+      }
       const summary = await context.runSubagent?.(sub, files);
       const doneSub = {
         ...sub,

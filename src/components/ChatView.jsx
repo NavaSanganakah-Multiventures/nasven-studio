@@ -19,8 +19,9 @@ import {
 } from 'lucide-react';
 import { renderSafeMarkdown } from '../lib/markdown.js';
 import DiffViewer from './DiffViewer.jsx';
+import MandalaMark from './MandalaMark.jsx';
 
-const SLASH_COMMANDS = [
+export const SLASH_COMMANDS = [
   { cmd: '/new', desc: 'Start a fresh conversation' },
   { cmd: '/undo', desc: 'Undo the latest file edit checkpoint' },
   { cmd: '/agents', desc: 'Connect OpenCode, Gemini CLI, Cline & Kilo Code' },
@@ -33,6 +34,7 @@ const SLASH_COMMANDS = [
 
 function ToolCallCard({ tc, onApprove }) {
   const hasDiff = Boolean(tc.result && typeof tc.result === 'object' && tc.result.diff);
+  const previewDiff = tc.previewDiff?.diff || null;
   const [open, setOpen] = useState(
     tc.status === 'awaiting_approval' || tc.status === 'error' || hasDiff
   );
@@ -57,7 +59,7 @@ function ToolCallCard({ tc, onApprove }) {
 
   return (
     <div className="collapse-card">
-      <button className="collapse-head" type="button" onClick={() => setOpen((v) => !v)}>
+      <button className="collapse-head" type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         {statusIcon}
         <span className="collapse-title">{tc.name}</span>
@@ -85,6 +87,7 @@ function ToolCallCard({ tc, onApprove }) {
         <div className="approval-bar">
           <span>
             Allow <strong>{tc.name}</strong> to run in your workspace?
+            {previewDiff && <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>This change will be made:</div>}
           </span>
           <button
             type="button"
@@ -100,6 +103,13 @@ function ToolCallCard({ tc, onApprove }) {
           >
             <Check size={13} /> Approve
           </button>
+        </div>
+      )}
+
+      {tc.status === 'awaiting_approval' && previewDiff && (
+        <div className="collapse-body" style={{ borderTop: 'none', paddingTop: 0 }}>
+          <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginBottom: 2 }}>Preview — exact change:</div>
+          <DiffViewer diff={previewDiff} />
         </div>
       )}
 
@@ -134,7 +144,7 @@ function ThinkingBlock({ thinking }) {
   if (!thinking) return null;
   return (
     <div className="collapse-card">
-      <button className="collapse-head" type="button" onClick={() => setOpen((v) => !v)}>
+      <button className="collapse-head" type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         <Sparkles size={13} color="var(--accent)" />
         <span style={{ fontSize: 12 }}>Reasoning</span>
@@ -155,6 +165,8 @@ export default function ChatView({
   onStop,
   onApprove,
   onSlashNavigate,
+  onOpenSettings,
+  runStatus,
   skills,
 }) {
   const [input, setInput] = useState('');
@@ -242,6 +254,11 @@ export default function ChatView({
       title: 'Spawn a subagent to audit workspace',
       sub: 'Delegate a focused subtask to a specialist agent',
     },
+    {
+      icon: <Sparkles size={14} color="var(--accent)" />,
+      title: 'Plan a feature before coding',
+      sub: 'Use update_steps to draft a reviewable plan first',
+    },
   ];
 
   const activeAgentLabel =
@@ -257,9 +274,48 @@ export default function ChatView({
         <div className="chat-inner">
           {messages.length === 0 ? (
             <div className="welcome-state">
+              <MandalaMark size={340} opacity={0.1} className="mandala-backdrop" />
               <div className="welcome-mark">{brand.logoMark || 'N'}</div>
               <h1>{brand.welcomeHeadline}</h1>
               <p>{brand.welcomeSubtitle}</p>
+              <div className="devanagari-accent" style={{ fontSize: 12, marginTop: 2 }} aria-hidden="true">
+                ॥ नास्वेन ॥
+              </div>
+              {settings.provider === 'demo' && (
+                <div style={{ marginTop: 8 }}>
+                  <span className="pill warning">Local Demo Agent — connect a model in Settings for real AI</span>
+                </div>
+              )}
+              <div className="onboarding-card" aria-label="Getting started">
+                <div className="onboarding-row">
+                  <span className="onboarding-num">1</span>
+                  <span>
+                    Workspace: <code className="mono">{settings.workspaceDir || './sample-workspace'}</code> — press{' '}
+                    <span className="kbd">Ctrl+O</span> in the desktop app to change it
+                  </span>
+                </div>
+                <div className="onboarding-row">
+                  <span className="onboarding-num">2</span>
+                  <span>
+                    Model: <strong style={{ color: 'var(--text-primary)' }}>{activeAgentLabel}</strong>
+                    {onOpenSettings && (
+                      <>
+                        {' '}·{' '}
+                        <button type="button" className="pill pill-btn accent" onClick={onOpenSettings}>
+                          Open Settings
+                        </button>
+                      </>
+                    )}
+                  </span>
+                </div>
+                <div className="onboarding-row">
+                  <span className="onboarding-num">3</span>
+                  <span>
+                    Try a prompt below, use <span className="kbd">Ctrl+K</span> for commands, <code className="mono">@skill</code> for
+                    skills, <code className="mono">@path/file.js</code> to attach a file
+                  </span>
+                </div>
+              </div>
               <div className="prompt-grid">
                 {starterPrompts.map((p) => (
                   <button
@@ -306,9 +362,9 @@ export default function ChatView({
           )}
 
           {isRunning && (
-            <div className="msg-header" style={{ padding: '4px 0' }}>
+            <div className="msg-header" style={{ padding: '4px 0' }} role="status" aria-live="polite">
               <Loader2 size={14} className="spin" color="var(--accent)" />
-              <span>{brand.shortName || brand.appName} is working...</span>
+              <span>{runStatus || `${brand.shortName || brand.appName} is working...`}</span>
             </div>
           )}
           <div ref={bottomRef} />
@@ -358,7 +414,7 @@ export default function ChatView({
               ref={inputRef}
               id="chat-composer-input"
               className="composer-input"
-              placeholder={`Message ${brand.appName}... (/ commands, @ skills, /undo to revert)`}
+              placeholder={`Message ${brand.appName}... (Ctrl+K commands · / slash · @ skills & @file · /undo)`}
               value={input}
               onChange={handleChange}
               onKeyDown={handleKeyDown}

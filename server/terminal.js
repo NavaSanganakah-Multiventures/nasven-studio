@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { exec, spawn } from 'node:child_process';
+import { exec, execFileSync, spawn } from 'node:child_process';
 import { resolveWorkspaceDir } from './store.js';
 
 // Persistent interactive shell cwd (resets if workspace changes)
@@ -12,7 +12,12 @@ let trackedCwd = '';
 const tasks = new Map();
 
 function ensureCwd() {
-  const ws = resolveWorkspaceDir();
+  let ws;
+  try {
+    ws = resolveWorkspaceDir();
+  } catch {
+    ws = trackedWorkspaceRoot || process.cwd();
+  }
   if (trackedWorkspaceRoot !== ws || !trackedCwd || !fs.existsSync(trackedCwd)) {
     trackedWorkspaceRoot = ws;
     trackedCwd = ws;
@@ -27,8 +32,11 @@ function getShell() {
 }
 
 function isInsideWorkspace(targetPath, ws) {
-  const absTarget = path.resolve(targetPath);
-  const absWs = path.resolve(ws);
+  let absTarget = path.resolve(targetPath);
+  let absWs = path.resolve(ws);
+  // Resolve symlinks so a junction/link inside the workspace cannot escape it (v1.4.0)
+  try { if (fs.existsSync(absTarget)) absTarget = fs.realpathSync(absTarget); } catch { /* keep resolved */ }
+  try { if (fs.existsSync(absWs)) absWs = fs.realpathSync(absWs); } catch { /* keep resolved */ }
   const cmpT = process.platform === 'win32' ? absTarget.toLowerCase() : absTarget;
   const cmpW = process.platform === 'win32' ? absWs.toLowerCase() : absWs;
   return cmpT === cmpW || cmpT.startsWith(cmpW + path.sep);
@@ -196,13 +204,30 @@ export function killBackgroundTask(id) {
   if (entry.status === 'running' && entry._child) {
     entry.status = 'stopped';
     entry.endedAt = new Date().toISOString();
-    try {
-      entry._child.kill();
-    } catch {
-      // ignore
-    }
+    killProcessTree(entry._child);
   }
   return serializeTask(entry);
+}
+
+/** Kill a spawned shell AND its children — plain child.kill() on Windows leaves grandchildren (dev servers) orphaned. */
+export function killProcessTree(child) {
+  if (!child || !child.pid) {
+    try { child?.kill(); } catch { /* ignore */ }
+    return;
+  }
+  if (process.platform === 'win32') {
+    try {
+      execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { timeout: 5000, windowsHide: true, stdio: 'ignore' });
+      return;
+    } catch {
+      // fall through to plain kill
+    }
+  }
+  try {
+    child.kill('SIGTERM');
+  } catch {
+    // ignore
+  }
 }
 
 export function killAllBackgroundTasks() {

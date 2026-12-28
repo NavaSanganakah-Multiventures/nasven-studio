@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   CheckCircle2,
   Circle,
   Copy,
@@ -22,7 +23,7 @@ import { apiJson } from '../lib/api.js';
 import { renderSafeMarkdown } from '../lib/markdown.js';
 import DiffViewer from './DiffViewer.jsx';
 
-export default function AuxPane({ conversation, activeTab, setActiveTab, onToast, mobileOpen }) {
+export default function AuxPane({ conversation, activeTab, setActiveTab, onToast, mobileOpen, activityLog = [], runStatus = '' }) {
   const [selectedArtId, setSelectedArtId] = useState(null);
   const [wsFiles, setWsFiles] = useState({ workspace: '', files: [] });
   const [diffInfo, setDiffInfo] = useState({ isGitRepo: false, status: [], diff: '' });
@@ -31,7 +32,11 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
   // Quick Code Viewer / Editor
   const [openFilePath, setOpenFilePath] = useState('');
   const [openFileContent, setOpenFileContent] = useState('');
+  const [savedFileContent, setSavedFileContent] = useState('');
   const [savingFile, setSavingFile] = useState(false);
+  const gutterRef = React.useRef(null);
+  const editorRef = React.useRef(null);
+  const isDirty = openFileContent !== savedFileContent;
 
   // Persistent Shell + History
   const [shellCwd, setShellCwd] = useState('');
@@ -104,6 +109,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
       const res = await apiJson(`/api/workspace/file?path=${encodeURIComponent(relPath)}`);
       setOpenFilePath(res.path);
       setOpenFileContent(res.content);
+      setSavedFileContent(res.content);
     } catch (err) {
       onToast?.(err.message);
     }
@@ -115,8 +121,9 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
     try {
       const res = await apiJson('/api/workspace/file', {
         method: 'PUT',
-        body: JSON.stringify({ path: openFilePath, content: openFileContent }),
+        body: JSON.stringify({ path: openFilePath, content: openFileContent, conversationId: conversation?.id }),
       });
+      setSavedFileContent(openFileContent);
       onToast?.(`Saved ${openFilePath} (+${res.added || 0}/-${res.removed || 0})`);
       loadFiles();
     } catch (err) {
@@ -125,6 +132,25 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
       setSavingFile(false);
     }
   };
+
+  const handleEditorKeyDown = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      saveFile();
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      const ta = editorRef.current;
+      if (!ta) return;
+      const { selectionStart: s, selectionEnd: en } = ta;
+      const next = openFileContent.slice(0, s) + '  ' + openFileContent.slice(en);
+      setOpenFileContent(next);
+      requestAnimationFrame(() => {
+        ta.selectionStart = ta.selectionEnd = s + 2;
+      });
+    }
+  };
+
+  const lineNumbers = openFileContent.split('\n').map((_, i) => i + 1).join('\n');
 
   const handleRestoreCheckpoint = async (cpId) => {
     if (!conversation?.id) return;
@@ -234,6 +260,13 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
         </button>
         <button
           type="button"
+          className={`aux-tab ${activeTab === 'activity' ? 'active' : ''}`}
+          onClick={() => setActiveTab('activity')}
+        >
+          <Activity size={13} /> Activity {activityLog.length > 0 && `(${activityLog.length})`}
+        </button>
+        <button
+          type="button"
           className={`aux-tab ${activeTab === 'subagents' ? 'active' : ''}`}
           onClick={() => setActiveTab('subagents')}
         >
@@ -244,7 +277,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
           className={`aux-tab ${activeTab === 'tasks' ? 'active' : ''}`}
           onClick={() => setActiveTab('tasks')}
         >
-          <ListChecks size={13} /> Tasks
+          <ListChecks size={13} /> Mission
         </button>
         <button
           type="button"
@@ -369,8 +402,9 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
             {openFilePath && (
               <div className="panel-card" style={{ padding: 10, gap: 6 }}>
                 <div className="panel-card-head">
-                  <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
+                  <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }} title={isDirty ? 'Unsaved changes (Ctrl+S to save)' : 'Saved'}>
                     {openFilePath}
+                    {isDirty && <span className="dirty-dot" aria-label="Unsaved changes" />}
                   </span>
                   <div className="row-gap" style={{ gap: 4 }}>
                     <button
@@ -392,11 +426,23 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                     </button>
                   </div>
                 </div>
-                <textarea
-                  className="editor-box"
-                  value={openFileContent}
-                  onChange={(e) => setOpenFileContent(e.target.value)}
-                />
+                <div className="editor-wrap">
+                  <div className="editor-gutter" ref={gutterRef} aria-hidden="true">
+                    {lineNumbers}
+                  </div>
+                  <textarea
+                    ref={editorRef}
+                    className="editor-box"
+                    value={openFileContent}
+                    aria-label={`Editing ${openFilePath}`}
+                    onChange={(e) => setOpenFileContent(e.target.value)}
+                    onKeyDown={handleEditorKeyDown}
+                    onScroll={(e) => {
+                      if (gutterRef.current) gutterRef.current.scrollTop = e.target.scrollTop;
+                    }}
+                    spellCheck={false}
+                  />
+                </div>
               </div>
             )}
 
@@ -441,6 +487,40 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
           </>
         )}
 
+        {activeTab === 'activity' && (
+          <>
+            <strong style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              Agent Activity {runStatus && <span style={{ color: 'var(--accent)' }}>· {runStatus}</span>}
+            </strong>
+            {activityLog.length === 0 ? (
+              <div className="empty-mini" style={{ padding: '16px 10px' }}>
+                Live agent activity (thinking steps, tools, hooks, checkpoints, artifacts) appears here during a run.
+              </div>
+            ) : (
+              <div className="timeline">
+                {[...activityLog].reverse().map((a) => (
+                  <div key={a.id} className="timeline-row">
+                    {a.status === 'running' || a.status === 'awaiting' ? (
+                      <Loader2 size={13} className="spin" color="var(--accent)" style={{ marginTop: 2, flexShrink: 0 }} />
+                    ) : a.status === 'error' ? (
+                      <XCircle size={13} color="var(--danger)" style={{ marginTop: 2, flexShrink: 0 }} />
+                    ) : a.status === 'done' ? (
+                      <CheckCircle2 size={13} color="var(--success)" style={{ marginTop: 2, flexShrink: 0 }} />
+                    ) : (
+                      <Circle size={13} color="var(--accent-gold)" style={{ marginTop: 2, flexShrink: 0 }} />
+                    )}
+                    <span>
+                      <span className="timeline-label">{a.label}</span>
+                      {a.detail && <div className="timeline-detail mono">{a.detail}</div>}
+                    </span>
+                    <span className="timeline-time">{new Date(a.ts).toLocaleTimeString([], { hour12: false })}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
         {activeTab === 'subagents' && (
           <>
             {subagents.length === 0 ? (
@@ -470,7 +550,18 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
 
         {activeTab === 'tasks' && (
           <>
-            <strong style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Agent Checklist</strong>
+            <strong style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Mission Control — Agent Checklist</strong>
+            {steps.length > 0 && (
+              <div>
+                <div className="mission-progress" role="progressbar" aria-valuenow={steps.filter((s) => s.status === 'done').length} aria-valuemax={steps.length}>
+                  <div style={{ width: `${Math.round((steps.filter((s) => s.status === 'done').length / steps.length) * 100)}%` }} />
+                </div>
+                <div className="timeline-detail" style={{ marginTop: 4 }}>
+                  {steps.filter((s) => s.status === 'done').length}/{steps.length} steps done
+                  {artifacts.length > 0 && ` · ${artifacts.length} artifact${artifacts.length > 1 ? 's' : ''}`}
+                </div>
+              </div>
+            )}
             {steps.length === 0 ? (
               <div className="empty-mini" style={{ padding: '16px 10px' }}>
                 Task steps appear here during multi-step runs.

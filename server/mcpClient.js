@@ -145,7 +145,7 @@ export async function connectMcpServer(name) {
     const init = await httpMcpRequest(cfg.url, cfg.headers, 'initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: 'my-agent-studio', version: '1.0.0' },
+      clientInfo: { name: 'nasven-studio', version: '1.4.0' },
     });
     const listRes = await httpMcpRequest(cfg.url, cfg.headers, 'tools/list', {});
     const session = {
@@ -174,7 +174,7 @@ export async function connectMcpServer(name) {
     const init = await session.request('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: 'my-agent-studio', version: '1.0.0' },
+      clientInfo: { name: 'nasven-studio', version: '1.4.0' },
     });
     session.notify('notifications/initialized', {});
     const listRes = await session.request('tools/list', {});

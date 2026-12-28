@@ -12,7 +12,13 @@ import {
   resolveWorkspaceDir,
   updateConversation,
 } from './store.js';
-import { APPROVAL_REQUIRED_TOOLS, executeTool, getAllAvailableTools } from './tools.js';
+import {
+  APPROVAL_REQUIRED_TOOLS,
+  executeTool,
+  getAllAvailableTools,
+  previewWriteDiff,
+  readWorkspaceFileRaw,
+} from './tools.js';
 
 const activeRuns = new Map();
 const pendingApprovals = new Map();
@@ -212,15 +218,18 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
           sendEvent('thinking', { messageId: assistantMsg.id, thinking: assistantMsg.thinking });
         },
         onToolEvent: (evt) => {
+          const running = ['in_progress', 'pending', 'running'].includes(String(evt.status || '').toLowerCase());
           const tc = {
-            id: evt.toolCallId || crypto.randomUUID(),
+            id: evt.toolCallId || evt.id || crypto.randomUUID(),
             name: evt.title || evt.name || evt.toolName || 'external_tool',
-            args: evt.rawInput || evt.args || {},
-            status: evt.status === 'failed' ? 'error' : 'done',
+            args: evt.rawInput || evt.args || evt.input || {},
+            status: running ? 'running' : evt.status === 'failed' ? 'error' : 'done',
             result: evt.rawOutput || evt.output || evt.content || evt,
           };
-          assistantMsg.toolCalls.push(tc);
-          sendEvent('tool_result', { messageId: assistantMsg.id, toolCall: tc });
+          const idx = assistantMsg.toolCalls.findIndex((t) => t.id === tc.id);
+          if (idx >= 0) assistantMsg.toolCalls[idx] = tc;
+          else assistantMsg.toolCalls.push(tc);
+          sendEvent(running ? 'tool_start' : 'tool_result', { messageId: assistantMsg.id, toolCall: tc });
         },
         signal: controller.signal,
       });
@@ -258,9 +267,31 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
   // Built-in Nasven Agent Loop
   const mentionMatches = Array.from(userMessage.matchAll(/@([a-z0-9_-]+)/gi)).map((m) => m[1].toLowerCase());
   const basePrompt = buildSystemPrompt();
-  const systemPrompt = mentionMatches.length
-    ? `${basePrompt}\n\n## User-Requested Skills This Turn\nThe user explicitly tagged: ${mentionMatches.map((m) => `\`${m}\``).join(', ')}. Call \`lookup_skill\` for any matching skill before responding.`
-    : basePrompt;
+
+  // @file references (e.g. @src/app.js) — inject capped excerpts directly into this turn's prompt (v1.4.0)
+  const fileRefMatches = Array.from(userMessage.matchAll(/@([\w./-]+\.[a-z0-9]{1,10})\b/gi))
+    .map((m) => m[1])
+    .filter((p) => p.includes('/') || p.includes('.'));
+  const fileExcerpts = [];
+  for (const relPath of [...new Set(fileRefMatches)].slice(0, 3)) {
+    try {
+      const raw = readWorkspaceFileRaw(relPath);
+      const lines = raw.content.split(/\r?\n/).slice(0, 200);
+      fileExcerpts.push(`### @${relPath}\n\`\`\`\n${lines.join('\n')}\n\`\`\``);
+    } catch {
+      // Not a readable workspace file (maybe a skill name) — ignore silently
+    }
+  }
+
+  const systemPrompt = [
+    basePrompt,
+    mentionMatches.length
+      ? `## User-Requested Skills This Turn\nThe user explicitly tagged: ${mentionMatches.map((m) => `\`${m}\``).join(', ')}. Call \`lookup_skill\` for any matching skill before responding.`
+      : '',
+    fileExcerpts.length ? `## User-Referenced Files This Turn (@file)\n${fileExcerpts.join('\n\n')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   const tools = getAllAvailableTools({
     includeSubagents: settings.enableSubagents !== false,
     readOnlyMode: Boolean(mode.readOnly),
@@ -348,12 +379,16 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
           const approvalId = crypto.randomUUID();
           callRecord.status = 'awaiting_approval';
           callRecord.approvalId = approvalId;
+          // Pre-approval diff preview — the user sees the exact change before approving (v1.4.0)
+          const preview = previewWriteDiff(tc.name, tc.args || {});
+          if (preview) callRecord.previewDiff = preview;
           sendEvent('tool_approval_required', {
             approvalId,
             messageId: assistantMsg.id,
             toolCall: callRecord,
           });
           approved = await waitForApproval(approvalId, controller.signal);
+          if (controller.signal.aborted) approved = false;
         }
 
         if (!approved) {
@@ -414,13 +449,17 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
                   const preview = files.slice(0, 12).map((f) => f.path).join(', ');
                   return `Completed focused check for "${sub.task}". Scanned ${files.length} workspace items (${preview || 'none'}). Structure is clean and ready for modular extensions.`;
                 }
+                const withExcerpts = files.filter((f) => f.excerpt);
+                const fileContext = withExcerpts.length
+                  ? withExcerpts.map((f) => `--- ${f.path} (excerpt) ---\n${f.excerpt}`).join('\n\n')
+                  : files.map((f) => `${f.type}: ${f.path}`).join('\n');
                 const subRes = await callLLM({
                   settings,
                   systemPrompt: `You are a focused subagent acting as "${sub.role}". Answer concisely based on the provided workspace files.`,
                   messages: [
                     {
                       role: 'user',
-                      content: `Task: ${sub.task}\n\nWorkspace files:\n${files.map((f) => `${f.type}: ${f.path}`).join('\n')}`,
+                      content: `Task: ${sub.task}\n\nWorkspace files & excerpts:\n${fileContext}`,
                     },
                   ],
                   tools: [],
@@ -454,6 +493,9 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
           { convId, tool: tc.name, status: callRecord.status, durationMs: callRecord.durationMs },
           (evt) => sendEvent('hook_event', evt)
         );
+
+        // Abort during approval/tool run must end the turn, not continue to the next LLM step (v1.4.0)
+        if (controller.signal.aborted) break;
 
         llmMessages.push({
           role: 'tool',

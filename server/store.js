@@ -85,10 +85,11 @@ if (path.resolve(USER_DATA_ROOT) !== path.resolve(ROOT_DIR)) {
 export const DEFAULT_BRAND = {
   appName: 'Nasven Studio',
   shortName: 'Nasven',
-  tagline: 'Your Own Modular AI Agent Workspace',
+  tagline: 'Vedic Science × Modular AI Agent Workspace',
   logoMark: 'N',
-  accentColor: '#2ea08f',
+  accentColor: '#d97706',
   theme: 'dark',
+  motifEnabled: true,
   configDirName: '.nasven',
   assistantPersona:
     "You are {appName}, a capable, careful, and helpful AI coding agent working inside the user's workspace. Use available tools to inspect files, make precise edits, run commands, load skills on demand, delegate subtasks to subagents, and create artifacts when helpful.",
@@ -149,9 +150,10 @@ export function saveBrand(partial) {
   if (typeof next.accentColor === 'string' && !/^#[0-9a-fA-F]{6}$/.test(next.accentColor.trim())) {
     next.accentColor = current.accentColor;
   }
-  if (next.theme !== 'dark' && next.theme !== 'light') {
+  if (!['dark', 'light', 'vedic'].includes(next.theme)) {
     next.theme = 'dark';
   }
+  next.motifEnabled = next.motifEnabled !== false;
   writeJsonAtomic(BRAND_FILE, next);
   return next;
 }
@@ -270,8 +272,15 @@ export function deleteConversation(id) {
 export function saveArtifactFile(convId, artifact) {
   const dir = path.join(ARTIFACTS_DIR, convId);
   ensureDir(dir);
-  const safeName = path.basename(artifact.filename || `${artifact.id}.md`).replace(/[^a-zA-Z0-9._-]/g, '_');
-  const fullPath = path.join(dir, safeName);
+  let safeName = path.basename(artifact.filename || `${artifact.id}.md`).replace(/[^a-zA-Z0-9._-]/g, '_');
+  let fullPath = path.join(dir, safeName);
+  // Never silently overwrite an earlier artifact with the same filename (v1.4.0)
+  if (fs.existsSync(fullPath)) {
+    const ext = path.extname(safeName);
+    const base = safeName.slice(0, safeName.length - ext.length);
+    safeName = `${base}-${String(artifact.id || '').slice(0, 8) || 'dup'}${ext}`;
+    fullPath = path.join(dir, safeName);
+  }
   fs.writeFileSync(fullPath, artifact.content, 'utf8');
   return { ...artifact, filename: safeName, filePath: fullPath };
 }

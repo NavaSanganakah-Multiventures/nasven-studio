@@ -15,8 +15,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiJson, streamChat } from './lib/api.js';
-import ChatView from './components/ChatView.jsx';
+import ChatView, { SLASH_COMMANDS } from './components/ChatView.jsx';
 import AuxPane from './components/AuxPane.jsx';
+import CommandPalette from './components/CommandPalette.jsx';
+import StatusBar from './components/StatusBar.jsx';
+import ShortcutHelp from './components/ShortcutHelp.jsx';
 import AgentsView from './components/AgentsView.jsx';
 import PluginsView from './components/PluginsView.jsx';
 import SkillsView from './components/SkillsView.jsx';
@@ -30,8 +33,9 @@ export default function App() {
     shortName: 'Nasven',
     tagline: 'Your Own Modular AI Agent Workspace',
     logoMark: 'N',
-    accentColor: '#2ea08f',
+    accentColor: '#d97706',
     theme: 'dark',
+    motifEnabled: true,
     configDirName: '.nasven',
     welcomeHeadline: 'What would you like to build today?',
     welcomeSubtitle: 'Modular plugins, progressive skills, lifecycle hooks, MCP servers, and live artifacts.',
@@ -61,7 +65,31 @@ export default function App() {
   const [auxOpen, setAuxOpen] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
   const [toast, setToast] = useState('');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
+  const [activityLog, setActivityLog] = useState([]);
+  const [runStatus, setRunStatus] = useState('');
   const abortRef = useRef(null);
+
+  const pushActivity = useCallback((entry) => {
+    setActivityLog((prev) => [...prev.slice(-199), { id: crypto.randomUUID(), ts: Date.now(), ...entry }]);
+  }, []);
+
+  const updateActivityForTool = useCallback((toolCall, status, detail) => {
+    setActivityLog((prev) => {
+      const idx = prev.findIndex((a) => a.toolCallId === toolCall?.id);
+      const next = { ...prev[idx], status, detail: detail ?? prev[idx]?.detail };
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = { ...next, label: toolCall.name || next.label };
+        return copy;
+      }
+      return [
+        ...prev.slice(-199),
+        { id: crypto.randomUUID(), ts: Date.now(), kind: 'tool', toolCallId: toolCall?.id, label: toolCall?.name || 'tool', status, detail: detail || '' },
+      ];
+    });
+  }, []);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -74,6 +102,7 @@ export default function App() {
   useEffect(() => {
     document.title = `${brand.appName} — ${brand.tagline || 'AI Agent Workspace'}`;
     document.documentElement.setAttribute('data-theme', brand.theme || 'dark');
+    document.documentElement.setAttribute('data-motif', brand.motifEnabled === false ? 'off' : 'on');
     if (brand.accentColor) {
       document.documentElement.style.setProperty('--accent', brand.accentColor);
     }
@@ -94,6 +123,8 @@ export default function App() {
     const conv = await apiJson(`/api/conversations/${id}`);
     setActiveConv(conv);
     setPage('workspace');
+    setActivityLog([]);
+    setRunStatus('');
   }, []);
 
   // Initial load
@@ -155,6 +186,8 @@ export default function App() {
     setActiveConv(created);
     await refreshConvList();
     setPage('workspace');
+    setActivityLog([]);
+    setRunStatus('');
   };
 
   const handleDeleteConversation = async (e, id) => {
@@ -196,7 +229,24 @@ export default function App() {
             setActiveConv((prev) =>
               prev ? { ...prev, messages: [...(prev.messages || []), data.message] } : prev
             );
+          } else if (event === 'status') {
+            const label = `Step ${data.step || ''} · thinking…`.trim();
+            setRunStatus(label);
+            pushActivity({ kind: 'status', label, status: 'running' });
+          } else if (event === 'thinking') {
+            setRunStatus('Thinking…');
+          } else if (event === 'assistant_text') {
+            setRunStatus('Writing reply…');
+          } else if (event === 'stopped') {
+            setRunStatus('Stopped');
+            pushActivity({ kind: 'status', label: data.reason || 'Stopped', status: 'info' });
           } else if (event === 'tool_start' || event === 'tool_approval_required') {
+            updateActivityForTool(
+              data.toolCall,
+              event === 'tool_approval_required' ? 'awaiting' : 'running',
+              data.toolCall?.args?.path || ''
+            );
+            setRunStatus(event === 'tool_approval_required' ? `Approval needed: ${data.toolCall?.name}` : `Running ${data.toolCall?.name}…`);
             setActiveConv((prev) => {
               if (!prev) return prev;
               const msgs = prev.messages.map((m) => {
@@ -207,6 +257,11 @@ export default function App() {
               return { ...prev, messages: msgs };
             });
           } else if (event === 'tool_result') {
+            updateActivityForTool(
+              data.toolCall,
+              data.toolCall?.status === 'error' || data.toolCall?.status === 'rejected' ? 'error' : 'done',
+              data.toolCall?.args?.path || ''
+            );
             setActiveConv((prev) => {
               if (!prev) return prev;
               const msgs = prev.messages.map((m) => {
@@ -220,6 +275,7 @@ export default function App() {
             setActiveConv((prev) => (prev ? { ...prev, steps: data.steps } : prev));
             setAuxTab('tasks');
           } else if (event === 'artifact_created') {
+            pushActivity({ kind: 'artifact', label: `Artifact · ${data.artifact.title}`, status: 'done' });
             setActiveConv((prev) =>
               prev ? { ...prev, artifacts: [data.artifact, ...(prev.artifacts || [])] } : prev
             );
@@ -245,13 +301,19 @@ export default function App() {
               return { ...prev, messages: msgs };
             });
           } else if (event === 'checkpoint_created') {
+            pushActivity({ kind: 'checkpoint', label: `Checkpoint · ${data.checkpoint.path}`, status: 'done' });
             showToast(`Checkpoint saved: ${data.checkpoint.path}`);
           } else if (event === 'hook_event') {
+            pushActivity({ kind: 'hook', label: `Hook · ${data.hook?.event || data.event || 'event'}`, status: 'info' });
             refreshCustomizations();
           } else if (event === 'done' && data.conversation) {
+            setRunStatus('');
+            pushActivity({ kind: 'status', label: 'Turn complete', status: 'done' });
             setActiveConv(data.conversation);
             refreshConvList();
           } else if (event === 'error') {
+            setRunStatus('');
+            pushActivity({ kind: 'status', label: data.message || 'Error', status: 'error' });
             showToast(data.message || 'Error during turn');
           }
         },
@@ -263,6 +325,7 @@ export default function App() {
       }
     } finally {
       setIsRunning(false);
+      setRunStatus((prev) => (prev === 'Stopped' ? prev : ''));
       abortRef.current = null;
     }
   };
@@ -331,12 +394,84 @@ export default function App() {
     else if (cmd === '/brand') setPage('settings');
   };
 
+  const cycleMode = useCallback(() => {
+    if (!modes.length) return;
+    const idx = modes.findIndex((m) => m.id === settings.activeMode);
+    const next = modes[(idx + 1) % modes.length];
+    if (next) handleModeChange(next.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modes, settings.activeMode]);
+
+  // Global keyboard shortcuts (v1.4.0)
+  useEffect(() => {
+    const onKey = (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (mod && k === 'b') {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      } else if (mod && k === 'j') {
+        e.preventDefault();
+        setAuxOpen((v) => !v);
+      } else if (mod && k === 'n') {
+        e.preventDefault();
+        handleNewConversation();
+      } else if (e.key === '?' && !mod) {
+        const t = e.target;
+        const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+        if (!typing) {
+          e.preventDefault();
+          setShortcutHelpOpen((v) => !v);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modes, settings.activeMode]);
+
   const connectedMcpCount = (customizations.mcpStatuses || []).filter(
     (m) => m.status === 'connected'
   ).length;
 
+  const paletteItems = [
+    { id: 'p-workspace', title: 'Workspace', group: 'Navigate', hint: 'Chat & agent', run: () => setPage('workspace') },
+    { id: 'p-agents', title: 'External Agents (ACP / CLI)', group: 'Navigate', hint: 'OpenCode · Gemini · Cline · Kilo', run: () => setPage('agents') },
+    { id: 'p-plugins', title: 'Plugins & Extensions', group: 'Navigate', hint: `${customizations.plugins.length} installed`, run: () => setPage('plugins') },
+    { id: 'p-skills', title: 'Skills Library', group: 'Navigate', hint: `${customizations.skills.length} skills`, run: () => setPage('skills') },
+    { id: 'p-rules', title: 'Rules & Hooks', group: 'Navigate', hint: `${customizations.rules.length} rules`, run: () => setPage('rules') },
+    { id: 'p-mcp', title: 'MCP Servers', group: 'Navigate', hint: `${connectedMcpCount}/${customizations.mcpStatuses?.length || 0} connected`, run: () => setPage('mcp') },
+    { id: 'p-settings', title: 'Settings & Brand', group: 'Navigate', hint: 'Models, keys, theme', run: () => setPage('settings') },
+    { id: 'a-new', title: 'New conversation', group: 'Actions', hint: 'Ctrl+N', run: () => handleNewConversation() },
+    { id: 'a-undo', title: 'Undo last file edit (/undo)', group: 'Actions', hint: 'Checkpoint restore', run: () => handleUndo() },
+    { id: 'a-stop', title: 'Stop current run', group: 'Actions', hint: isRunning ? 'running' : 'idle', run: () => handleStop() },
+    { id: 'a-sidebar', title: 'Toggle explorer sidebar', group: 'Actions', hint: 'Ctrl+B', run: () => setSidebarOpen((v) => !v) },
+    { id: 'a-aux', title: 'Toggle auxiliary pane', group: 'Actions', hint: 'Ctrl+J', run: () => setAuxOpen((v) => !v) },
+    { id: 'a-mode', title: `Cycle agent mode (now: ${settings.activeMode || 'code'})`, group: 'Actions', hint: modes.map((m) => m.id).join(' · '), run: () => cycleMode() },
+    { id: 'a-perm', title: 'Toggle permission mode (Ask / Full Auto)', group: 'Actions', hint: settings.permissionMode, run: () => togglePermissionMode() },
+    { id: 'a-shortcuts', title: 'Keyboard shortcuts', group: 'Actions', hint: '?', run: () => setShortcutHelpOpen(true) },
+    ...(SLASH_COMMANDS || []).map((s) => ({
+      id: `s-${s.cmd}`,
+      title: s.cmd,
+      group: 'Slash commands',
+      hint: s.desc,
+      run: () => handleSlashNavigate(s.cmd),
+    })),
+    ...convList.map((c) => ({
+      id: `c-${c.id}`,
+      title: c.title || 'Untitled',
+      group: 'Conversations',
+      hint: activeConv?.id === c.id ? 'open' : 'switch',
+      run: () => loadConversation(c.id),
+    })),
+  ];
+
   return (
     <div className="app-shell">
+      <div className="app-row">
       {/* LEFT SIDEBAR */}
       <aside className={`sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
         <div className="sidebar-brand">
@@ -428,8 +563,17 @@ export default function App() {
           {convList.map((c) => (
             <div
               key={c.id}
+              role="button"
+              tabIndex={0}
+              aria-label={`Open conversation ${c.title || ''}`}
               className={`conv-item ${activeConv?.id === c.id && page === 'workspace' ? 'active' : ''}`}
               onClick={() => loadConversation(c.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  loadConversation(c.id);
+                }
+              }}
             >
               <MessageSquare size={13} style={{ flexShrink: 0 }} />
               <span className="conv-title">{c.title}</span>
@@ -531,6 +675,8 @@ export default function App() {
               onStop={handleStop}
               onApprove={handleApprove}
               onSlashNavigate={handleSlashNavigate}
+              onOpenSettings={() => setPage('settings')}
+              runStatus={runStatus}
               skills={customizations.skills}
             />
             {auxOpen && (
@@ -540,6 +686,8 @@ export default function App() {
                 setActiveTab={setAuxTab}
                 onToast={showToast}
                 mobileOpen={auxOpen}
+                activityLog={activityLog}
+                runStatus={runStatus}
               />
             )}
           </div>
@@ -591,8 +739,30 @@ export default function App() {
           />
         )}
       </main>
+      </div>
 
-      {toast && <div className="toast">{toast}</div>}
+      <StatusBar
+        settings={settings}
+        workspaceDir={settings.resolvedWorkspaceDir || settings.workspaceDir}
+        isRunning={isRunning}
+        runStatus={runStatus}
+        sidebarOpen={sidebarOpen}
+        auxOpen={auxOpen}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        onToggleAux={() => setAuxOpen((v) => !v)}
+        onTogglePermission={togglePermissionMode}
+        onCycleMode={cycleMode}
+        onOpenPalette={() => setPaletteOpen(true)}
+      />
+
+      <CommandPalette open={paletteOpen} items={paletteItems} onClose={() => setPaletteOpen(false)} />
+      <ShortcutHelp open={shortcutHelpOpen} onClose={() => setShortcutHelpOpen(false)} />
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

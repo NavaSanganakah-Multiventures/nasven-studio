@@ -248,7 +248,11 @@ app.get('/api/workspace/file', (req, res) => {
 
 app.put('/api/workspace/file', (req, res) => {
   try {
-    res.json(writeWorkspaceFileRaw(String(req.body?.path || ''), req.body?.content ?? ''));
+    res.json(
+      writeWorkspaceFileRaw(String(req.body?.path || ''), req.body?.content ?? '', {
+        convId: req.body?.conversationId || undefined,
+      })
+    );
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

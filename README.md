@@ -6,8 +6,12 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ---
 
-## Features (v1.3.1)
+## Features (v1.4.0)
 
+- **Vedic Science UI/UX**: Cosmic-indigo void + saffron/yantra-gold identity (subtle mandala dot-grid backdrop, serif display headings, Devanagari accent) with warm-ivory Light mode and a deeper Vedic theme — switchable in **Settings & Brand**, fully white-label via CSS tokens. Includes a **Command Palette (`Ctrl+K`)**, VS Code-style **Status Bar**, live **Activity Timeline**, **Mission Control** progress, onboarding checklist, and keyboard shortcuts (`Ctrl+B/J/N`, `?` help).
+- **Pre-Approval Diff Preview**: In Ask permission mode, write/delete tools now show the *exact* unified diff before you approve — no more blind approvals.
+- **Smarter Context**: `@file/path.js` attaches a workspace file excerpt to the prompt, `@skill` invokes skills, and subagents receive real file excerpts (not just filenames).
+- **Hardened Agent Bridge**: ACP permission routing fixed (server requests no longer swallowed as responses), headless external agents (Gemini/Kilo CLI) refuse read-only Plan/Review turns instead of silently writing, Kilo `--auto` only in Full-Auto mode, MCP tool dispatch handles underscores in server/tool names, manual quick-editor saves now create `/undo` checkpoints, and Windows background-task stop kills the whole process tree.
 - **Antigravity-Grade Coding Toolset**: `list_dir`, `find_files`, `search_files`, `get_file_outline` (JS/TS/Python/Go/Rust symbols), `read_file`, `write_file`, `replace_in_file`, `multi_replace_in_file`, `delete_file`, `get_diff`, `run_command`, `manage_task`, `list_skills`, `lookup_skill`, `update_steps`, `create_artifact`, and `spawn_subagent`.
 - **Gemini 2.5 / 3 / 4 Native Tool Compatibility**: Full verbatim `thoughtSignature` preservation and parallel `functionResponse` grouping (fixes HTTP 400 `missing thought_signature` errors).
 - **Live Unified Diffs & Built-in Quick Editor**: Colored `+`/`-` diffs appear inline in chat tool cards and the **Files** tab; click any file in the workspace tree to view and edit it live!
@@ -24,8 +28,8 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ### Option 1 — Download Ready `.exe` Installer (Recommended)
 The **Build Desktop App (Windows)** GitHub Actions workflow automatically runs tests and builds both:
-- `Nasven Studio-1.3.1-x64-Setup.exe` (Windows Installer)
-- `Nasven Studio-1.3.1-x64-Portable.exe` (No-install Portable App)
+- `Nasven Studio-1.4.0-x64-Setup.exe` (Windows Installer)
+- `Nasven Studio-1.4.0-x64-Portable.exe` (No-install Portable App)
 
 Download from **[Releases](https://github.com/NavaSanganakah-Multiventures/nasven-studio/releases)** or **Actions → latest workflow run → Artifacts → `windows-desktop-app`**.
 

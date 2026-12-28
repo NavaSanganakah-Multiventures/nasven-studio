@@ -9,7 +9,8 @@ import { startServer, stopAllServices } from '../server/index.js';
 import { buildGeminiContents } from '../server/llm.js';
 import { getMode, getModes } from '../server/modes.js';
 import { getProviderPreset, listProviderPresets } from '../server/providers.js';
-import { executeTool } from '../server/tools.js';
+import { getBrand, saveBrand } from '../server/store.js';
+import { executeTool, parseMcpToolName, previewWriteDiff } from '../server/tools.js';
 
 let server;
 let baseUrl;
@@ -67,6 +68,56 @@ describe('Customization frontmatter & providers', () => {
       () => executeTool('write_file', { path: 'should-fail.txt', content: 'x' }, { readOnlyMode: true }),
       /read-only/i
     );
+  });
+});
+
+describe('v1.4.0 hardening & previews', () => {
+  it('parses MCP tool names with longest known server prefix (underscores in names)', () => {
+    assert.deepEqual(parseMcpToolName('mcp__my_server__do_thing', ['my', 'my_server']), {
+      serverName: 'my_server',
+      toolName: 'do_thing',
+    });
+    assert.deepEqual(parseMcpToolName('mcp__sys__get_time', []), { serverName: 'sys', toolName: 'get_time' });
+    assert.equal(parseMcpToolName('not-mcp', []), null);
+  });
+
+  it('previews write diffs without touching disk (pre-approval preview)', () => {
+    const fname = `nasven-preview-${Date.now()}.txt`;
+    const full = path.join('./sample-workspace', fname);
+    fs.writeFileSync(full, 'a=1\nb=2\n', 'utf8');
+    try {
+      const rep = previewWriteDiff('replace_in_file', { path: fname, target: 'a=1', replacement: 'a=9' });
+      assert.ok(rep?.diff.includes('+a=9'), rep?.diff);
+      assert.ok(rep.diff.includes('-a=1'));
+      const del = previewWriteDiff('delete_file', { path: fname });
+      assert.ok(del?.diff.includes('-b=2'));
+      assert.equal(previewWriteDiff('run_command', { command: 'ls' }), null);
+      // Disk untouched by previews
+      assert.equal(fs.readFileSync(full, 'utf8'), 'a=1\nb=2\n');
+    } finally {
+      try { fs.unlinkSync(full); } catch { /* ignore */ }
+    }
+  });
+
+  it('rejects read_file for files over 1 MB instead of dumping them into context', async () => {
+    const fname = `nasven-big-${Date.now()}.txt`;
+    const full = path.join('./sample-workspace', fname);
+    fs.writeFileSync(full, Buffer.alloc(1024 * 1024 + 16, 120));
+    try {
+      await assert.rejects(() => executeTool('read_file', { path: fname }), /too large/i);
+    } finally {
+      try { fs.unlinkSync(full); } catch { /* ignore */ }
+    }
+  });
+
+  it('accepts the vedic theme and falls back to dark for unknown themes', () => {
+    const snapshot = getBrand();
+    try {
+      assert.equal(saveBrand({ theme: 'vedic' }).theme, 'vedic');
+      assert.equal(saveBrand({ theme: 'bogus-theme' }).theme, 'dark');
+    } finally {
+      saveBrand(snapshot);
+    }
   });
 });
 
@@ -217,6 +268,39 @@ describe('HTTP API security & core flows', () => {
       assert.equal(fs.existsSync(path.join('./sample-workspace', fname)), true);
     } finally {
       try { fs.unlinkSync(path.join('./sample-workspace', fname)); } catch { /* ignore */ }
+      await fetch(`${baseUrl}/api/conversations/${conv.id}`, { method: 'DELETE' });
+    }
+  });
+
+  it('records a checkpoint for manual quick-editor saves so /undo can revert them', async () => {
+    const createRes = await fetch(`${baseUrl}/api/conversations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Test Editor Checkpoint' }),
+    });
+    const conv = await createRes.json();
+    const testFile = `nasven-editor-${Date.now()}.txt`;
+    try {
+      const put = async (content, withConv) => {
+        const res = await fetch(`${baseUrl}/api/workspace/file`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: testFile, content, ...(withConv ? { conversationId: conv.id } : {}) }),
+        });
+        assert.equal(res.status, 200);
+        return res.json();
+      };
+      await put('editor-v1', false);
+      await put('editor-v2', true);
+
+      const cps = await (await fetch(`${baseUrl}/api/conversations/${conv.id}/checkpoints`)).json();
+      assert.ok((cps.checkpoints || []).length >= 1, 'editor save should create a checkpoint');
+
+      const undone = await (await fetch(`${baseUrl}/api/conversations/${conv.id}/undo`, { method: 'POST' })).json();
+      assert.equal(undone.action, 'restored');
+      assert.equal(fs.readFileSync(path.join('./sample-workspace', testFile), 'utf8'), 'editor-v1');
+    } finally {
+      try { fs.unlinkSync(path.join('./sample-workspace', testFile)); } catch { /* ignore */ }
       await fetch(`${baseUrl}/api/conversations/${conv.id}`, { method: 'DELETE' });
     }
   });
