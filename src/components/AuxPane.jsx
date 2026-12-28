@@ -289,7 +289,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
         {activeTab === 'overview' && (
           <div className="studio-overview">
             <section className="overview-card" aria-label="Mission overview">
-              <div className="overview-card-header"><ListChecks size={17} /><strong>Mission progress</strong><span>{summary.done}/{summary.total}</span></div>
+              <div className="overview-card-header"><ListChecks size={17} /><h3>Mission progress</h3><span>{summary.done}/{summary.total}</span></div>
               {summary.total > 0 && (
                 <div className="mission-progress" role="progressbar" aria-label="Mission steps completed" aria-valuenow={summary.done} aria-valuemax={summary.total}>
                   <div style={{ width: `${Math.round(summary.done / summary.total * 100)}%` }} />
@@ -299,7 +299,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
               <button type="button" className="overview-link" onClick={() => openOverviewTab('tasks')}>View mission <ChevronRight size={15} /></button>
             </section>
             <section className="overview-card" aria-label="Workspace tools">
-              <div className="overview-card-header"><LayoutGrid size={17} /><strong>Workspace tools</strong></div>
+              <div className="overview-card-header"><LayoutGrid size={17} /><h3>Workspace tools</h3></div>
               {[
                 ['files', GitCompare, 'Review & files', 'Inspect changes and workspace files'],
                 ['terminal', Terminal, 'Terminal', 'Open the workspace shell'],
@@ -313,7 +313,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
               ))}
             </section>
             <section className="overview-card" aria-label="Recent activity">
-              <div className="overview-card-header"><Activity size={17} /><strong>Recent activity</strong></div>
+              <div className="overview-card-header"><Activity size={17} /><h3>Recent activity</h3></div>
               {summary.recent.length ? summary.recent.map(entry => <div key={entry.id} className="overview-activity"><span>{entry.label}</span><span className={`overview-status ${entry.status}`}>{entry.status}</span></div>) : <p>No activity in this session yet.</p>}
               <button type="button" className="overview-link" onClick={() => openOverviewTab('activity')}>Open activity timeline <ChevronRight size={15} /></button>
             </section>

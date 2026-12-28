@@ -438,7 +438,7 @@ export default function ChatView({
                     ))}
                   </select>
                 )}
-                <button type="button" className="pill pill-btn model-control" title="Open model settings" aria-label={`Open model settings, current agent: ${activeAgentLabel}`} onClick={onOpenSettings}>
+                <button type="button" className="pill pill-btn model-control" title={`Open model settings, current agent: ${activeAgentLabel}`} aria-label={`Open model settings, current agent: ${activeAgentLabel}`} onClick={onOpenSettings}>
                   <Bot size={11} /><span>{activeAgentLabel}</span>
                 </button>
                 <span className="pill">

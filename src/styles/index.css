@@ -1674,7 +1674,7 @@ button.status-item:hover {
 .overview-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 12px; min-width: 0; }
 .overview-card-header { display: flex; align-items: center; gap: 8px; color: var(--text-primary); margin-bottom: 12px; }
 .overview-card-header > svg { color: var(--warning); flex-shrink: 0; }
-.overview-card-header > strong { font-size: 13px; flex: 1; }
+.overview-card-header > h3 { margin: 0; font-size: 13px; font-weight: 700; flex: 1; }
 .overview-card-header > span { color: var(--text-muted); font-size: 12px; }
 .overview-card p { color: var(--text-secondary); font-size: 12px; margin: 8px 0 10px; }
 .overview-link { width: 100%; border: none; background: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0 0; color: var(--text-secondary); font-size: 12px; text-align: left; }
