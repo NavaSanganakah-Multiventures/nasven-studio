@@ -29,7 +29,7 @@ export default function StatusBar({
   return (
     <footer className="status-bar" aria-label="Status bar">
       <button type="button" className="status-item" onClick={onToggleSidebar} title="Toggle explorer (Ctrl+B)">
-        <PanelLeft size={12} /> {sidebarOpen ? 'Explorer' : 'Show explorer'}
+        <PanelLeft size={12} /> {sidebarOpen ? 'Projects' : 'Show projects'}
       </button>
       <span className="status-item" title={agentLabel}>
         <Bot size={12} /> {agentLabel}
@@ -59,7 +59,7 @@ export default function StatusBar({
       )}
       <div className="status-spacer" />
       <button type="button" className="status-item" onClick={onToggleAux} title="Toggle auxiliary pane (Ctrl+J)">
-        <PanelRight size={12} /> Pane
+        <PanelRight size={12} /> {auxOpen ? 'Inspector' : 'Show inspector'}
       </button>
       <button type="button" className="status-item" onClick={onOpenPalette} title="Command palette (Ctrl+K)">
         <Search size={12} /> <span className="kbd">Ctrl+K</span>

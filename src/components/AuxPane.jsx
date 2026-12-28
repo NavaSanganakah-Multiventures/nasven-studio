@@ -11,6 +11,8 @@ import {
   GitCompare,
   Layers,
   LayoutGrid,
+  Maximize2,
+  Minimize2,
   ChevronRight,
   ListChecks,
   Loader2,
@@ -20,13 +22,14 @@ import {
   Square,
   Terminal,
   XCircle,
+  X,
 } from 'lucide-react';
 import { apiJson } from '../lib/api.js';
 import { renderSafeMarkdown } from '../lib/markdown.js';
 import DiffViewer from './DiffViewer.jsx';
 import { summarizeWorkspace } from '../lib/workspace-view.js';
 
-export default function AuxPane({ conversation, activeTab, setActiveTab, onToast, mobileOpen, activityLog = [], runStatus = '' }) {
+export default function AuxPane({ conversation, activeTab, setActiveTab, onToast, mobileOpen, expanded = false, onToggleExpanded, onClose, activityLog = [], runStatus = '' }) {
   const [selectedArtId, setSelectedArtId] = useState(null);
   const [wsFiles, setWsFiles] = useState({ workspace: '', files: [] });
   const [diffInfo, setDiffInfo] = useState({ isGitRepo: false, status: [], diff: '' });
@@ -252,8 +255,26 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
   };
 
   return (
-    <aside className={`aux-pane ${mobileOpen ? 'mobile-open' : ''}`}>
-      <div className="aux-heading"><span>Workspace</span><small>Inspect & review</small></div>
+    <aside id="workspace-inspector" aria-label="Workspace inspector" className={`aux-pane ${mobileOpen ? 'mobile-open' : ''}`}>
+      <div className="aux-heading">
+        <div className="inspector-heading"><span>Workspace</span><small>Inspect &amp; review</small></div>
+        <div className="inspector-actions">
+          <button type="button" className="icon-btn inspector-expand" aria-pressed={expanded}
+            aria-label={expanded ? 'Restore compact inspector' : 'Expand inspector'}
+            title={expanded ? 'Restore compact inspector' : 'Expand inspector'} onClick={onToggleExpanded}>
+            {expanded ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+          </button>
+          <button type="button" className="icon-btn inspector-close" aria-label="Close inspector" title="Close inspector" onClick={() => {
+              if (isDirty) {
+                onToast?.('Save or close the open file before hiding the inspector.');
+                return;
+              }
+              onClose?.();
+            }}>
+            <X size={15} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
       <div className="aux-tabs" ref={tabsRef} role="tablist" aria-label="Workspace panels" onKeyDown={(event) => {
         const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'));
         const current = tabs.indexOf(event.target);
