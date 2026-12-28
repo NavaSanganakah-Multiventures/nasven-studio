@@ -74,6 +74,12 @@ npm run dev:full
    - Replace `build/icon.png` (512×512 PNG) with your custom logo.
    - Re-run `npm run dist:win` (or push a new tag `v1.0.1` to GitHub).
 
+## Automatic model routing (built-in agent)
+
+In **Settings & Brand**, configure and save your primary provider and any fallback providers with their own credentials. Enable **Automatic model fallback** and enter the ordered list of provider:model pairs (up to five). Only configured routes are tried; HTTP 404, 408, 429 and selected transient server failures can move to the next route. Auth, billing, invalid requests and cancellation stop. A successful fallback stays active for the remainder of the turn, without replaying completed tools. External CLI agents are not automatically restarted or switched. The selected provider/model appears in chat and fallback events appear in Activity.
+
+Cloudflare AI Gateway is available as its own preset. Use the authenticated gateway URL `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat`, its token and your configured model ID, e.g. `dynamic/my-route`. Set provider keys and budgets in Cloudflare first; Studio does not assume the route is free. See [Cloudflare dynamic routes](https://developers.cloudflare.com/ai-gateway/features/routing/dynamic-routing/usage/). Gateway test validates configuration locally only; verify live inference separately.
+
 ## Security Notes
 
 - API keys are stored only inside `config/settings.json` (on Desktop: inside `%APPDATA%\<AppName>\workspace-data\config\settings.json`) and are never sent raw to the renderer.

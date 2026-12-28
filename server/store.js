@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { normalizeFallbackRoutes } from './routing.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '..');
@@ -104,8 +105,11 @@ export const DEFAULT_SETTINGS = {
   model: 'demo-smart-agent',
   baseUrl: '',
   providerBaseUrls: {},
+  fallbackEnabled: false,
+  fallbackRoutes: [],
   apiKeys: {
     gemini: '',
+    cloudflare: '',
     kilo: '',
     opencode: '',
     openrouter: '',
@@ -167,6 +171,8 @@ export function getSettingsRaw() {
       ...DEFAULT_SETTINGS.apiKeys,
       ...(saved.apiKeys || {}),
     },
+    fallbackEnabled: saved.fallbackEnabled === true,
+    fallbackRoutes: Array.isArray(saved.fallbackRoutes) ? saved.fallbackRoutes : [],
     disabledPlugins: Array.isArray(saved.disabledPlugins) ? saved.disabledPlugins : [],
     disabledSkills: Array.isArray(saved.disabledSkills) ? saved.disabledSkills : [],
   };
@@ -208,6 +214,8 @@ export function saveSettings(partial) {
     ...current,
     ...partial,
     apiKeys: nextApiKeys,
+    fallbackEnabled: partial.fallbackEnabled === undefined ? current.fallbackEnabled : partial.fallbackEnabled === true,
+    fallbackRoutes: normalizeFallbackRoutes(partial.fallbackRoutes ?? current.fallbackRoutes),
   };
   writeJsonAtomic(SETTINGS_FILE, next);
   return getSettingsPublic();

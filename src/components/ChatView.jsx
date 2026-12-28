@@ -343,7 +343,7 @@ export default function ChatView({
                   <div className="msg-header">
                     <span className="msg-avatar">{brand.logoMark || 'N'}</span>
                     <strong style={{ color: 'var(--text-primary)' }}>{brand.shortName || brand.appName}</strong>
-                    {m.model && <span className="mono">{m.model}</span>}
+                    {m.model && <span className="mono">{m.provider ? m.provider + ' · ' : ''}{m.model}</span>}
                     {m.mode && <span className="pill" style={{ padding: '1px 7px', fontSize: 10.5 }}>{m.mode}</span>}
                   </div>
                   <ThinkingBlock thinking={m.thinking} />

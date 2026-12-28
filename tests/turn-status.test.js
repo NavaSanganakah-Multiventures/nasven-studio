@@ -116,3 +116,31 @@ test('an unrelated new response is not incomplete because of an earlier checklis
   assert.deepEqual(result.conversation.steps, previousSteps);
   assert.equal(result.conversation.messages.at(-1).content, 'Answer to the new question.');
 });
+
+test('agent falls back mid-turn without repeating completed tools and records actual route', async () => {
+  saveSettings({ provider: 'custom', model: 'first', baseUrl: 'http://127.0.0.1:4101/v1',
+    fallbackEnabled: true, fallbackRoutes: [{ provider: 'groq', model: 'second' }],
+    apiKeys: { groq: 'fixture' }, enableHooks: false, activeAgent: 'builtin',
+    activeMode: 'code', permissionMode: 'ask', maxSteps: 4 });
+  const conv = createConversation('Routing fixture'), calls = [], events = [];
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    calls.push(body.model);
+    if (calls.length === 1) return new Response(JSON.stringify({ choices: [{ message: tool('list_dir', { path: '.' }, 'already-ran') }] }));
+    if (calls.length === 2) return new Response('rate limit', { status: 429 });
+    assert.equal(body.messages.filter(m => m.role === 'tool' && m.tool_call_id === 'already-ran').length, 1);
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'Finished on fallback.' } }] }));
+  };
+  try {
+    await runAgentTurn({ convId: conv.id, userMessage: 'Inspect fixture', sendEvent(event, data) { events.push({ event, data }); } });
+    assert.deepEqual(calls, ['first', 'first', 'second']);
+    assert.equal(events.filter(e => e.event === 'provider_fallback').length, 1);
+    assert.equal(events.filter(e => e.event === 'tool_result').length, 1);
+    assert.equal(getConversation(conv.id).messages.at(-1).provider, 'groq');
+    assert.equal(getConversation(conv.id).messages.at(-1).model, 'second');
+    assert.equal(terminals(events).at(-1).event, 'done');
+  } finally {
+    globalThis.fetch = originalFetch;
+    saveSettings({ fallbackEnabled: false, fallbackRoutes: [] });
+  }
+});

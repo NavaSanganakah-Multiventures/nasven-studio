@@ -45,6 +45,19 @@ export const PROVIDER_PRESETS = {
     docsUrl: 'https://kilo.ai/docs/gateway/quickstart',
     note: 'Kilo AI Gateway (OpenAI-compatible, 500+ models including free tier).',
   },
+  cloudflare: {
+    id: 'cloudflare',
+    label: 'Cloudflare AI Gateway',
+    protocol: 'openai',
+    requiresKey: true,
+    keySlot: 'cloudflare',
+    envVar: 'CF_AIG_TOKEN',
+    defaultBaseUrl: '',
+    defaultModel: '',
+    suggestedModels: [],
+    docsUrl: 'https://developers.cloudflare.com/ai-gateway/features/routing/dynamic-routing/usage/',
+    note: 'Authenticated gateway with BYOK. Enter its /compat URL and a configured dynamic/route model. Configure budget limits in Cloudflare.',
+  },
   opencode: {
     id: 'opencode',
     label: 'OpenCode (Custom API / Server)',
@@ -180,6 +193,14 @@ export function resolveProviderApiKey(settings, providerId = settings.provider) 
   return '';
 }
 
+export function validateCloudflareBaseUrl(baseUrl) {
+  const value = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/gateway\.ai\.cloudflare\.com\/v1\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+\/compat$/.test(value)) {
+    throw new Error('Cloudflare Gateway URL must be https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat');
+  }
+  return value;
+}
+
 export function listProviderPresets() {
   return Object.values(PROVIDER_PRESETS);
 }
@@ -223,6 +244,10 @@ export async function fetchProviderModels(settings, providerId = settings.provid
     return { models: models.length ? models : preset.suggestedModels, live: true };
   }
 
+  if (providerId === 'cloudflare') {
+    return { models: [], live: false, note: 'Enter a configured Cloudflare model or dynamic route ID; route discovery is not supported here.' };
+  }
+
   // OpenAI-compatible /models endpoint
   if (!baseUrl) return { models: preset.suggestedModels, live: false, note: 'Set Base URL first.' };
   const headers = { Accept: 'application/json' };
@@ -243,6 +268,17 @@ export async function testProviderConnection(settings, providerId = settings.pro
   const start = Date.now();
   if (preset.protocol === 'demo') {
     return { ok: true, provider: providerId, latencyMs: 1, models: preset.suggestedModels, message: 'Demo agent ready.' };
+  }
+  if (providerId === 'cloudflare') {
+    try {
+      validateCloudflareBaseUrl(resolveProviderBaseUrl(settings, providerId));
+      if (!resolveProviderApiKey(settings, providerId)) throw new Error('Cloudflare Gateway token missing.');
+      if (!String(settings.model || '').trim()) throw new Error('Cloudflare model or dynamic route ID missing.');
+      return { ok: true, provider: providerId, live: false, latencyMs: Date.now() - start, models: [],
+        message: 'Configuration validated locally. Send a chat to verify actual Gateway connectivity.' };
+    } catch (err) {
+      return { ok: false, provider: providerId, message: err.message };
+    }
   }
   if (preset.protocol === 'anthropic') {
     const apiKey = resolveProviderApiKey(settings, providerId);
