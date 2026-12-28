@@ -46,12 +46,17 @@ export function parseDirectoryChange(command, platform = process.platform) {
   const value = String(command || '').trim();
   if (!/^cd(?:\s|$)/i.test(value)) return null;
   let target = value.slice(2).trim();
-  if (/[;&|]/.test(target)) return { error: 'Run cd as a separate command. To use a different project folder, select it in the Workspace selector first.' };
   if (platform === 'win32') target = target.replace(/^\/d(?:\s+|$)/i, '').trim();
   if (target.startsWith('"') || target.startsWith("'")) {
-    if (target.length < 2 || !target.endsWith(target[0])) return { error: 'Use matching quotes around the directory path.' };
-    target = target.slice(1, -1);
+    // The entire argument must be one quoted path. It is passed to path.resolve,
+    // not to a shell, so characters within those quotes are literal.
+    const quote = target[0];
+    if (target.length < 2 || !target.endsWith(quote) || target.slice(1, -1).includes(quote)) {
+      return { error: 'Use a single quoted directory path and run cd as a separate command.' };
+    }
+    return { target: target.slice(1, -1) };
   }
+  if (/[;&|]/.test(target)) return { error: 'Run cd as a separate command or quote the folder path. To use a different project folder, select it in the Workspace selector first.' };
   if (/["']/.test(target)) return { error: 'Use a single directory path or select the workspace folder.' };
   return { target };
 }

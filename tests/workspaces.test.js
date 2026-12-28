@@ -19,9 +19,12 @@ test('saved folders, conversations, legacy chats, shell cwd and checkpoints stay
   const legacy = store.createConversation('Legacy chat');
   store.updateConversation(legacy.id, c => { const { workspaceDir, ...old } = c; return old; });
   fs.mkdirSync(path.join(a, 'subfolder'));
+  fs.mkdirSync(path.join(a, "a&b's folder"));
   fs.writeFileSync(path.join(a, 'fixture.txt'), 'original');
   const checkpoint = checkpoints.recordCheckpoint({ convId: first.id, relPath: 'fixture.txt', action: 'updated' });
   assert.ok(checkpoint);
+  assert.equal((await terminal.runPersistentCommand("cd \"a&b's folder\"" )).exitCode, 0);
+  assert.equal((await terminal.runPersistentCommand('cd ..')).exitCode, 0);
   assert.equal((await terminal.runPersistentCommand('cd subfolder')).exitCode, 0);
   assert.equal(terminal.getShellState().cwd, path.join(store.resolveWorkspaceDir(a), 'subfolder'));
 
@@ -58,5 +61,7 @@ test('Windows cd /d supports quoted paths while a compound cd is not executed', 
   assert.deepEqual(terminal.parseDirectoryChange('cd /d "C:\\Users\\Example\\Project A"', 'win32'), {target: 'C:\\Users\\Example\\Project A'});
   assert.deepEqual(terminal.parseDirectoryChange('cd /d C:\\Example', 'win32'), {target: 'C:\\Example'});
   assert.match(terminal.parseDirectoryChange('cd /d C:\\Example && dir', 'win32').error, /separate command/);
+  assert.deepEqual(terminal.parseDirectoryChange('cd /d "C:\\Example & folder"', 'win32'), { target: 'C:\\Example & folder' });
+  assert.match(terminal.parseDirectoryChange('cd "one" && "two"', 'win32').error, /separate command/);
   assert.equal(terminal.parseDirectoryChange('dir', 'win32'), null);
 });

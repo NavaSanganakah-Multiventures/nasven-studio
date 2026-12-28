@@ -66,6 +66,7 @@ export default function App() {
   const [workspaceDraft, setWorkspaceDraft] = useState('');
   const [switchingWorkspace, setSwitchingWorkspace] = useState(false);
   const workspaceSwitchingRef = useRef(false);
+  const workspaceSelectRef = useRef(null);
   const [page, setPage] = useState('workspace');
   const [auxTab, setAuxTab] = useState('overview');
   const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 720);
@@ -562,7 +563,7 @@ export default function App() {
         </div>
         <div className="workspace-switcher">
           <label htmlFor="workspace-select">Saved workspaces</label>
-          <select id="workspace-select" className="select" value={workspacePath} disabled={isRunning || switchingWorkspace}
+          <select id="workspace-select" ref={workspaceSelectRef} className="select" value={workspacePath} disabled={isRunning} aria-disabled={isRunning || switchingWorkspace}
             onChange={e => switchWorkspace(e.target.value)}>
             {(settings.workspaces?.length ? settings.workspaces : [workspacePath]).map(folder => (
               <option key={folder} value={folder} title={folder}>{folder.split(/[/\\]+/).filter(Boolean).at(-1) || folder} — {folder}</option>
@@ -829,17 +830,15 @@ export default function App() {
             brand={brand}
             settings={settings}
             onBrandSaved={(b) => setBrand(b)}
-            onSettingsSaved={async (s) => {
-              if ((settings.resolvedWorkspaceDir || settings.workspaceDir) !== (s.resolvedWorkspaceDir || s.workspaceDir)) {
-                workspaceSwitchingRef.current = true;
-                setSwitchingWorkspace(true);
-                try { await applyWorkspaceSettings(s); }
-                catch (err) { showToast(err.message); }
-                finally { workspaceSwitchingRef.current = false; setSwitchingWorkspace(false); }
-              } else {
-                setSettings(s);
-                refreshCustomizations();
-              }
+            onSettingsSaved={(s) => {
+              // A settings response may arrive after the sidebar has switched
+              // roots. Never overwrite the active workspace with stale data.
+              setSettings(previous => (previous.resolvedWorkspaceDir || previous.workspaceDir) === (s.resolvedWorkspaceDir || s.workspaceDir) ? s : previous);
+              if (!workspaceSwitchingRef.current) refreshCustomizations();
+            }}
+            onManageWorkspaces={() => {
+              setSidebarOpen(true);
+              requestAnimationFrame(() => workspaceSelectRef.current?.focus());
             }}
             onToast={showToast}
           />
