@@ -194,7 +194,8 @@ export default function ChatView({
       return;
     }
     if (isRunning) return;
-    onSend(trimmed);
+    // A synchronous local navigation/run guard rejection must retain the draft.
+    if (onSend(trimmed) === false) return;
     setInput('');
     setShowSlash(false);
     setMentionQuery(null);

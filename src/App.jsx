@@ -271,153 +271,159 @@ export default function App() {
     });
   };
 
-  const handleSend = async (text, continuationId) => {
+  const handleSend = (text, continuationId) => {
     const run = beginTurn(runRef, navigationRef, workspaceSwitchingRef, activeConv?.id);
-    if (!run) return;
+    if (!run) {
+      showToast('Wait for the current turn or workspace action to finish before sending.');
+      return false;
+    }
     setIsRunning(true);
     const updateConversationForRun = update => setActiveConv(previous => updateRunConversation(previous, run, update));
 
-    try {
-      await streamChat(
-        run.conversationId,
-        text,
-        (event, data) => {
-          if (runRef.current !== run) return;
-          if (event === 'user_message') {
-            updateConversationForRun((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    title: data.title || prev.title,
-                    messages: [...(prev.messages || []), data.message],
-                  }
-                : prev
-            );
-            refreshConvList();
-          } else if (event === 'assistant_message') {
-            updateConversationForRun((prev) =>
-              prev ? { ...prev, messages: [...(prev.messages || []), data.message] } : prev
-            );
-          } else if (event === 'status') {
-            const label = `Step ${data.step || ''} · thinking…`.trim();
-            setRunStatus(label);
-            setActivityLog((prev) => startStep(prev, data.step, (entry) => ({ id: crypto.randomUUID(), ts: Date.now(), ...entry })));
-          } else if (event === 'provider_fallback') {
-            const label = `Model fallback: ${data.from.provider}/${data.from.model} → ${data.to.provider}/${data.to.model} (HTTP ${data.status}${data.reason ? ': ' + data.reason : ''}${data.code ? ', ' + data.code : ''}${data.retryAfter ? ', retry after ' + data.retryAfter : ''})`;
-            setRunStatus(label);
-            pushActivity({ kind: 'status', label, status: 'info' });
-          } else if (event === 'step_finished') {
-            setActivityLog((prev) => finishStep(prev, data.step, data.status));
-          } else if (event === 'thinking') {
-            setRunStatus('Thinking…');
-          } else if (event === 'assistant_text') {
-            setRunStatus('Writing reply…');
-          } else if (event === 'stopped') {
-            setRunStatus('Stopped');
-            setActivityLog((prev) => closePendingActivity(prev, 'stopped'));
-            pushActivity({ kind: 'status', label: data.reason || 'Stopped', status: 'stopped' });
-            if (data.conversation) updateConversationForRun(() => data.conversation);
-          } else if (event === 'tool_start' || event === 'tool_approval_required') {
-            updateActivityForTool(
-              data.toolCall,
-              event === 'tool_approval_required' ? 'awaiting' : 'running',
-              data.toolCall?.args?.path || ''
-            );
-            setRunStatus(event === 'tool_approval_required' ? `Approval needed: ${data.toolCall?.name}` : `Running ${data.toolCall?.name}…`);
-            updateConversationForRun((prev) => {
-              if (!prev) return prev;
-              const msgs = prev.messages.map((m) => {
-                if (m.id !== data.messageId) return m;
-                const existing = (m.toolCalls || []).filter((t) => t.id !== data.toolCall.id);
-                return { ...m, toolCalls: [...existing, data.toolCall] };
-              });
-              return { ...prev, messages: msgs };
-            });
-          } else if (event === 'tool_result') {
-            updateActivityForTool(
-              data.toolCall,
-              data.toolCall?.status === 'error' || data.toolCall?.status === 'rejected' ? 'error' : 'done',
-              data.toolCall?.args?.path || ''
-            );
-            updateConversationForRun((prev) => {
-              if (!prev) return prev;
-              const msgs = prev.messages.map((m) => {
-                if (m.id !== data.messageId) return m;
-                const existing = (m.toolCalls || []).filter((t) => t.id !== data.toolCall.id);
-                return { ...m, toolCalls: [...existing, data.toolCall] };
-              });
-              return { ...prev, messages: msgs };
-            });
-          } else if (event === 'steps_update') {
-            updateConversationForRun((prev) => (prev ? { ...prev, steps: data.steps } : prev));
-            setAuxTab('tasks');
-          } else if (event === 'artifact_created') {
-            pushActivity({ kind: 'artifact', label: `Artifact · ${data.artifact.title}`, status: 'done' });
-            updateConversationForRun((prev) =>
-              prev ? { ...prev, artifacts: [data.artifact, ...(prev.artifacts || [])] } : prev
-            );
-            setAuxTab('artifacts');
-            setAuxOpen(true);
-            showToast(`Artifact created: ${data.artifact.title}`);
-          } else if (event === 'subagent_update') {
-            updateConversationForRun((prev) => {
-              if (!prev) return prev;
-              const list = [...(prev.subagents || [])];
-              const idx = list.findIndex((s) => s.id === data.subagent.id);
-              if (idx >= 0) list[idx] = data.subagent;
-              else list.unshift(data.subagent);
-              return { ...prev, subagents: list };
-            });
-            setAuxTab('subagents');
-          } else if (event === 'assistant_delta') {
-            updateConversationForRun((prev) => {
-              if (!prev) return prev;
-              const msgs = prev.messages.map((m) =>
-                m.id === data.messageId ? { ...m, content: (m.content || '') + data.delta } : m
+    void (async () => {
+      try {
+        await streamChat(
+          run.conversationId,
+          text,
+          (event, data) => {
+            if (runRef.current !== run) return;
+            if (event === 'user_message') {
+              updateConversationForRun((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      title: data.title || prev.title,
+                      messages: [...(prev.messages || []), data.message],
+                    }
+                  : prev
               );
-              return { ...prev, messages: msgs };
-            });
-          } else if (event === 'checkpoint_created') {
-            pushActivity({ kind: 'checkpoint', label: `Checkpoint · ${data.checkpoint.path}`, status: 'done' });
-            showToast(`Checkpoint saved: ${data.checkpoint.path}`);
-          } else if (event === 'hook_event') {
-            pushActivity(hookActivity(data));
-            refreshCustomizations();
-          } else if (event === 'done' && data.conversation) {
-            setRunStatus('');
-            setActivityLog(settleCompletedTurn);
-            pushActivity({ kind: 'status', label: 'Turn ended · response received', status: 'done' });
-            updateConversationForRun(() => data.conversation);
-            refreshConvList();
-          } else if (event === 'incomplete' && data.conversation) {
-            setRunStatus('Turn incomplete');
-            setActivityLog((prev) => closePendingActivity(prev, 'incomplete'));
-            pushActivity({ kind: 'status', label: 'Turn incomplete', status: 'incomplete', detail: data.message });
-            updateConversationForRun(() => data.conversation);
-            refreshConvList();
-          } else if (event === 'error') {
-            setRunStatus(data.conversation ? 'Turn incomplete' : '');
-            if (data.conversation) updateConversationForRun(() => data.conversation);
-            setActivityLog((prev) => closePendingActivity(prev, 'error'));
-            pushActivity({ kind: 'status', label: data.message || 'Error', status: 'error' });
-            showToast(data.message || 'Error during turn');
-          }
-        },
-        run.controller.signal, continuationId
-      );
-    } catch (err) {
-      setActivityLog((prev) => closePendingActivity(prev, err.name === 'AbortError' ? 'stopped' : 'error'));
-      if (err.name !== 'AbortError') {
-        showToast(err.message);
+              refreshConvList();
+            } else if (event === 'assistant_message') {
+              updateConversationForRun((prev) =>
+                prev ? { ...prev, messages: [...(prev.messages || []), data.message] } : prev
+              );
+            } else if (event === 'status') {
+              const label = `Step ${data.step || ''} · thinking…`.trim();
+              setRunStatus(label);
+              setActivityLog((prev) => startStep(prev, data.step, (entry) => ({ id: crypto.randomUUID(), ts: Date.now(), ...entry })));
+            } else if (event === 'provider_fallback') {
+              const label = `Model fallback: ${data.from.provider}/${data.from.model} → ${data.to.provider}/${data.to.model} (HTTP ${data.status}${data.reason ? ': ' + data.reason : ''}${data.code ? ', ' + data.code : ''}${data.retryAfter ? ', retry after ' + data.retryAfter : ''})`;
+              setRunStatus(label);
+              pushActivity({ kind: 'status', label, status: 'info' });
+            } else if (event === 'step_finished') {
+              setActivityLog((prev) => finishStep(prev, data.step, data.status));
+            } else if (event === 'thinking') {
+              setRunStatus('Thinking…');
+            } else if (event === 'assistant_text') {
+              setRunStatus('Writing reply…');
+            } else if (event === 'stopped') {
+              setRunStatus('Stopped');
+              setActivityLog((prev) => closePendingActivity(prev, 'stopped'));
+              pushActivity({ kind: 'status', label: data.reason || 'Stopped', status: 'stopped' });
+              if (data.conversation) updateConversationForRun(() => data.conversation);
+            } else if (event === 'tool_start' || event === 'tool_approval_required') {
+              updateActivityForTool(
+                data.toolCall,
+                event === 'tool_approval_required' ? 'awaiting' : 'running',
+                data.toolCall?.args?.path || ''
+              );
+              setRunStatus(event === 'tool_approval_required' ? `Approval needed: ${data.toolCall?.name}` : `Running ${data.toolCall?.name}…`);
+              updateConversationForRun((prev) => {
+                if (!prev) return prev;
+                const msgs = prev.messages.map((m) => {
+                  if (m.id !== data.messageId) return m;
+                  const existing = (m.toolCalls || []).filter((t) => t.id !== data.toolCall.id);
+                  return { ...m, toolCalls: [...existing, data.toolCall] };
+                });
+                return { ...prev, messages: msgs };
+              });
+            } else if (event === 'tool_result') {
+              updateActivityForTool(
+                data.toolCall,
+                data.toolCall?.status === 'error' || data.toolCall?.status === 'rejected' ? 'error' : 'done',
+                data.toolCall?.args?.path || ''
+              );
+              updateConversationForRun((prev) => {
+                if (!prev) return prev;
+                const msgs = prev.messages.map((m) => {
+                  if (m.id !== data.messageId) return m;
+                  const existing = (m.toolCalls || []).filter((t) => t.id !== data.toolCall.id);
+                  return { ...m, toolCalls: [...existing, data.toolCall] };
+                });
+                return { ...prev, messages: msgs };
+              });
+            } else if (event === 'steps_update') {
+              updateConversationForRun((prev) => (prev ? { ...prev, steps: data.steps } : prev));
+              setAuxTab('tasks');
+            } else if (event === 'artifact_created') {
+              pushActivity({ kind: 'artifact', label: `Artifact · ${data.artifact.title}`, status: 'done' });
+              updateConversationForRun((prev) =>
+                prev ? { ...prev, artifacts: [data.artifact, ...(prev.artifacts || [])] } : prev
+              );
+              setAuxTab('artifacts');
+              setAuxOpen(true);
+              showToast(`Artifact created: ${data.artifact.title}`);
+            } else if (event === 'subagent_update') {
+              updateConversationForRun((prev) => {
+                if (!prev) return prev;
+                const list = [...(prev.subagents || [])];
+                const idx = list.findIndex((s) => s.id === data.subagent.id);
+                if (idx >= 0) list[idx] = data.subagent;
+                else list.unshift(data.subagent);
+                return { ...prev, subagents: list };
+              });
+              setAuxTab('subagents');
+            } else if (event === 'assistant_delta') {
+              updateConversationForRun((prev) => {
+                if (!prev) return prev;
+                const msgs = prev.messages.map((m) =>
+                  m.id === data.messageId ? { ...m, content: (m.content || '') + data.delta } : m
+                );
+                return { ...prev, messages: msgs };
+              });
+            } else if (event === 'checkpoint_created') {
+              pushActivity({ kind: 'checkpoint', label: `Checkpoint · ${data.checkpoint.path}`, status: 'done' });
+              showToast(`Checkpoint saved: ${data.checkpoint.path}`);
+            } else if (event === 'hook_event') {
+              pushActivity(hookActivity(data));
+              refreshCustomizations();
+            } else if (event === 'done' && data.conversation) {
+              setRunStatus('');
+              setActivityLog(settleCompletedTurn);
+              pushActivity({ kind: 'status', label: 'Turn ended · response received', status: 'done' });
+              updateConversationForRun(() => data.conversation);
+              refreshConvList();
+            } else if (event === 'incomplete' && data.conversation) {
+              setRunStatus('Turn incomplete');
+              setActivityLog((prev) => closePendingActivity(prev, 'incomplete'));
+              pushActivity({ kind: 'status', label: 'Turn incomplete', status: 'incomplete', detail: data.message });
+              updateConversationForRun(() => data.conversation);
+              refreshConvList();
+            } else if (event === 'error') {
+              setRunStatus(data.conversation ? 'Turn incomplete' : '');
+              if (data.conversation) updateConversationForRun(() => data.conversation);
+              setActivityLog((prev) => closePendingActivity(prev, 'error'));
+              pushActivity({ kind: 'status', label: data.message || 'Error', status: 'error' });
+              showToast(data.message || 'Error during turn');
+            }
+          },
+          run.controller.signal, continuationId
+        );
+      } catch (err) {
+        setActivityLog((prev) => closePendingActivity(prev, err.name === 'AbortError' ? 'stopped' : 'error'));
+        if (err.name !== 'AbortError') {
+          showToast(err.message);
+        }
+      } finally {
+        if (runRef.current === run) {
+          runRef.current = null;
+          setActivityLog((prev) => closePendingActivity(prev, 'incomplete'));
+          setIsRunning(false);
+          setRunStatus((prev) => (['Stopped', 'Turn incomplete'].includes(prev) ? prev : ''));
+        }
       }
-    } finally {
-      if (runRef.current === run) {
-        runRef.current = null;
-        setActivityLog((prev) => closePendingActivity(prev, 'incomplete'));
-        setIsRunning(false);
-        setRunStatus((prev) => (['Stopped', 'Turn incomplete'].includes(prev) ? prev : ''));
-      }
-    }
+    })();
+    return true;
   };
 
   const handleStop = async () => {
@@ -429,11 +435,13 @@ export default function App() {
       const result = await apiJson(`/api/conversations/${run.conversationId}/stop`, { method: 'POST' });
       if (!result.stopped && runRef.current === run) {
         run.stopRequested = false;
+        setRunStatus(previous => previous === 'Stopping…' ? 'Running…' : previous);
         showToast('Stop not accepted yet. Please try again.');
       }
     } catch (err) {
       if (runRef.current === run) {
         run.stopRequested = false;
+        setRunStatus(previous => previous === 'Stopping…' ? 'Running…' : previous);
         showToast(err.message);
       }
     }
