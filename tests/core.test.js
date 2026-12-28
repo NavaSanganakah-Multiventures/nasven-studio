@@ -331,8 +331,15 @@ describe('HTTP API security & core flows', () => {
       })
     ).json();
     assert.ok(started.task?.id);
-    await new Promise((r) => setTimeout(r, 350));
-    const check = await (await fetch(`${baseUrl}/api/tasks/${started.task.id}`)).json();
+    // Process startup and pipe output are asynchronous, especially on slower CI
+    // runners. Poll the expected output rather than assuming a fixed delay.
+    const deadline = Date.now() + 5000;
+    let check;
+    do {
+      check = await (await fetch(`${baseUrl}/api/tasks/${started.task.id}`)).json();
+      if (/bg-ok/.test(check.task.output) || check.task.status === 'failed') break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    } while (Date.now() < deadline);
     assert.match(check.task.output, /bg-ok/);
   });
 

@@ -269,3 +269,80 @@ test('alternating directory failure codes count together and a wrapped cd does n
     assert.deepEqual(results, ['WORKSPACE_OUTSIDE', 'DIRECTORY_COMMAND_INVALID']);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('a quota failure after a completed tool persists resumable evidence without automatic retry', async () => {
+  saveSettings({ provider: 'custom', model: 'stub', baseUrl: 'http://127.0.0.1:4101/v1',
+    fallbackEnabled: false, fallbackRoutes: [], enableHooks: false, activeAgent: 'builtin',
+    activeMode: 'code', permissionMode: 'ask', maxSteps: 4 });
+  const conv = createConversation('Quota interrupted task');
+  const events = [];
+  let calls = 0;
+  globalThis.fetch = async (_url, options) => {
+    calls++;
+    if (calls === 1) return new Response(JSON.stringify({ choices: [{ message: tool('update_steps', {
+      steps: [{ title: 'Complete fixture', status: 'pending' }],
+    }, 'plan-once') }] }));
+    if (calls === 2) return new Response(JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'private upstream content' } }), { status: 429 });
+    const body = JSON.parse(options.body);
+    assert.equal(body.messages.filter(m => m.role === 'tool' && m.tool_call_id === 'plan-once').length, 1);
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'Task resumed.' } }] }));
+  };
+  try {
+    await runAgentTurn({ convId: conv.id, userMessage: 'Inspect once', sendEvent(event, data) { events.push({ event, data: structuredClone(data) }); } });
+    assert.equal(calls, 2);
+    assert.equal(terminals(events).at(-1).event, 'error');
+    const stored = getConversation(conv.id), note = stored.messages.at(-1);
+    assert.equal(note.statusNote, true);
+    assert.match(note.content, /HTTP 429/);
+    assert.match(note.content, /Continue task/);
+    assert.doesNotMatch(note.content, /private upstream content/);
+    assert.equal(note.continuation.allowed, true);
+    assert.equal(note.continuation.checklist[0].title, 'Complete fixture');
+    assert.equal(terminals(events).at(-1).data.conversation.messages.at(-1).id, note.id);
+    await runAgentTurn({ convId: conv.id, userMessage: 'Continue task', continuationId: note.id, sendEvent(event, data) { events.push({ event, data }); } });
+    assert.equal(calls, 3);
+    assert.equal(events.filter(e => e.event === 'tool_result').length, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('authentication failure is recorded but is not eligible for immediate continuation', async () => {
+  saveSettings({ provider: 'custom', model: 'stub', baseUrl: 'http://127.0.0.1:4101/v1',
+    fallbackEnabled: false, fallbackRoutes: [], enableHooks: false, activeAgent: 'builtin',
+    activeMode: 'code', permissionMode: 'ask', maxSteps: 4 });
+  const conv = createConversation('Authentication error');
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'do not display' } }), { status: 401 });
+  try {
+    await runAgentTurn({ convId: conv.id, userMessage: 'Inspect', sendEvent() {} });
+    const note = getConversation(conv.id).messages.at(-1);
+    assert.match(note.content, /HTTP 401/);
+    assert.equal(note.continuation.allowed, false);
+    assert.doesNotMatch(note.content, /do not display/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('a stop request keeps the turn gate locked until the ongoing request settles', async () => {
+  saveSettings({ provider: 'custom', model: 'stub', baseUrl: 'http://127.0.0.1:4101/v1',
+    fallbackEnabled: false, fallbackRoutes: [], enableHooks: false, activeAgent: 'builtin',
+    activeMode: 'code', permissionMode: 'ask', maxSteps: 4 });
+  const first = createConversation('First turn'), second = createConversation('Second turn');
+  let release, enter;
+  const entered = new Promise(resolve => { enter = resolve; });
+  const delayed = new Promise(resolve => { release = resolve; });
+  const events = [];
+  globalThis.fetch = async () => { enter(); await delayed; return new Response(JSON.stringify({ choices: [{ message: { content: 'Late provider response.' } }] })); };
+  const turn = runAgentTurn({ convId: first.id, userMessage: 'Wait', sendEvent(event, data) { events.push({ event, data }); } });
+  try {
+    await entered;
+    assert.equal(stopRun(first.id), true);
+    await assert.rejects(runAgentTurn({ convId: second.id, userMessage: 'Do not overlap', sendEvent() {} }), /current agent turn/);
+    await assert.rejects(runAgentTurn({ convId: first.id, userMessage: 'Do not replace', sendEvent() {} }), /current agent turn/);
+    assert.equal(getConversation(second.id).messages.length, 0);
+    release();
+    await turn;
+    assert.deepEqual(terminals(events).map(e => e.event), ['stopped']);
+    globalThis.fetch = originalFetch;
+    saveSettings({ provider: 'demo', model: 'demo-smart-agent' });
+    await runAgentTurn({ convId: second.id, userMessage: 'Hello', sendEvent() {} });
+    assert.ok(getConversation(second.id).messages.length);
+  } finally { release(); await turn; globalThis.fetch = originalFetch; }
+});

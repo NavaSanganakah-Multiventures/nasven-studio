@@ -181,6 +181,7 @@ app.patch('/api/conversations/:id', (req, res) => {
 });
 
 app.delete('/api/conversations/:id', (req, res) => {
+  if (hasActiveAgentTurns()) return res.status(409).json({ error: 'Wait for the current agent turn to finish before deleting a conversation.' });
   if (!getWorkspaceConversation(req.params.id)) return res.status(404).json({ error: 'Conversation not found in current workspace' });
   const ok = deleteConversation(req.params.id);
   if (!ok) return res.status(404).json({ error: 'Conversation not found' });
@@ -190,6 +191,7 @@ app.delete('/api/conversations/:id', (req, res) => {
 /* ---------------- STREAMING CHAT RUN ---------------- */
 app.post('/api/conversations/:id/chat', async (req, res) => {
   const convId = req.params.id;
+  if (hasActiveAgentTurns()) return res.status(409).json({ error: 'Wait for the current agent turn to finish or stop.' });
   const message = String(req.body?.message || '').trim();
   if (!message) return res.status(400).json({ error: 'Message is required' });
   const conversation = getWorkspaceConversation(convId);
