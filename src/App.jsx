@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { apiJson, streamChat } from './lib/api.js';
 import { filterConversations } from './lib/workspace-view.js';
+import { editorSessionFor, hasUnsavedEditorWork, isDraftDirty } from './lib/editor-session.js';
 import { startStep, finishStep, closePendingActivity, settleCompletedTurn, hookActivity } from './lib/activity.js';
 import ChatView, { SLASH_COMMANDS } from './components/ChatView.jsx';
 import AuxPane from './components/AuxPane.jsx';
@@ -68,6 +69,7 @@ export default function App() {
   const [switchingWorkspace, setSwitchingWorkspace] = useState(false);
   const workspaceSwitchingRef = useRef(false);
   const workspaceSelectRef = useRef(null);
+  const editorSessions = useRef(new Map());
   const [page, setPage] = useState('workspace');
   const [auxTab, setAuxTab] = useState('overview');
   const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 720);
@@ -120,6 +122,18 @@ export default function App() {
     setTimeout(() => {
       setToast((prev) => (prev === msg ? '' : prev));
     }, 3000);
+  }, []);
+
+  // Browser/Electron reload or exit is the only transition that can actually
+  // destroy our in-memory drafts. Let the host show its native unsaved warning.
+  useEffect(() => {
+    const warn = event => {
+      if (!hasUnsavedEditorWork(editorSessions.current)) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
   }, []);
 
   // Apply live white-label branding to DOM
@@ -211,6 +225,8 @@ export default function App() {
   const switchWorkspace = useCallback(async (folderPath) => {
     if (!folderPath?.trim() || workspaceSwitchingRef.current) return;
     if (isRunning) { showToast('Stop the current turn before switching workspace.'); return; }
+    const currentEditor = editorSessionFor(editorSessions.current, settings.resolvedWorkspaceDir || settings.workspaceDir).getSnapshot();
+    if (currentEditor.saving || currentEditor.loading) { showToast('Wait for the current file request to finish before switching workspace.'); return; }
     workspaceSwitchingRef.current = true;
     setSwitchingWorkspace(true);
     try {
@@ -220,7 +236,7 @@ export default function App() {
       showToast('Workspace opened');
     } catch (err) { showToast(err.message); }
     finally { workspaceSwitchingRef.current = false; setSwitchingWorkspace(false); }
-  }, [isRunning, applyWorkspaceSettings, showToast]);
+  }, [isRunning, settings.resolvedWorkspaceDir, settings.workspaceDir, applyWorkspaceSettings, showToast]);
 
   // Native menu and sidebar use the same workspace switch path.
   useEffect(() => {
@@ -447,10 +463,18 @@ export default function App() {
 
   const handleUndo = async () => {
     if (!activeConv) return;
+    const session = editorSessionFor(editorSessions.current, settings.resolvedWorkspaceDir || settings.workspaceDir);
+    const draft = session.getSnapshot();
+    if (draft.saving || draft.loading || isDraftDirty(draft)) {
+      showToast('Save or discard the current editor draft before undo.');
+      return;
+    }
     try {
       const res = await apiJson(`/api/conversations/${activeConv.id}/undo`, { method: 'POST' });
-      if (res.ok) showToast(`Undid ${res.path} (${res.action})`);
-      else showToast(res.message || 'Nothing to undo');
+      if (res.ok) {
+        if (session.getSnapshot().path === res.path && !isDraftDirty(session.getSnapshot())) session.close();
+        showToast(`Undid ${res.path} (${res.action})`);
+      } else showToast(res.message || 'Nothing to undo');
     } catch (err) {
       showToast(err.message);
     }
@@ -804,6 +828,7 @@ export default function App() {
               <AuxPane
                 key={workspacePath}
                 conversation={activeConv}
+                editorSession={editorSessionFor(editorSessions.current, workspacePath)}
                 activeTab={auxTab}
                 setActiveTab={setAuxTab}
                 onToast={showToast}

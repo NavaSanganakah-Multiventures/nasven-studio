@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -28,21 +28,21 @@ import { apiJson } from '../lib/api.js';
 import { renderSafeMarkdown } from '../lib/markdown.js';
 import DiffViewer from './DiffViewer.jsx';
 import { summarizeWorkspace } from '../lib/workspace-view.js';
+import { isDraftDirty } from '../lib/editor-session.js';
 
-export default function AuxPane({ conversation, activeTab, setActiveTab, onToast, mobileOpen, expanded = false, onToggleExpanded, onClose, activityLog = [], runStatus = '' }) {
+export default function AuxPane({ conversation, editorSession, activeTab, setActiveTab, onToast, mobileOpen, expanded = false, onToggleExpanded, onClose, activityLog = [], runStatus = '' }) {
   const [selectedArtId, setSelectedArtId] = useState(null);
   const [wsFiles, setWsFiles] = useState({ workspace: '', files: [] });
   const [diffInfo, setDiffInfo] = useState({ isGitRepo: false, status: [], diff: '' });
   const [checkpoints, setCheckpoints] = useState([]);
 
   // Quick Code Viewer / Editor
-  const [openFilePath, setOpenFilePath] = useState('');
-  const [openFileContent, setOpenFileContent] = useState('');
-  const [savedFileContent, setSavedFileContent] = useState('');
-  const [savingFile, setSavingFile] = useState(false);
+  const draft = useSyncExternalStore(editorSession.subscribe, editorSession.getSnapshot);
+  const { path: openFilePath, content: openFileContent, saving: savingFile, loading: loadingFile } = draft;
   const gutterRef = React.useRef(null);
   const editorRef = React.useRef(null);
-  const isDirty = openFileContent !== savedFileContent;
+  const isDirty = isDraftDirty(draft);
+  const confirmDiscard = () => window.confirm('Discard unsaved changes to this file?');
 
   // Persistent Shell + History
   const [shellCwd, setShellCwd] = useState('');
@@ -118,31 +118,36 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
   }, [activeTab, bgTasks]);
 
   const openFile = async (relPath) => {
+    if (editorSession.getSnapshot().saving) { onToast?.('Wait for the current save.'); return; }
+    const ticket = editorSession.beginOpen(relPath, confirmDiscard);
+    if (ticket === null) return;
     try {
       const res = await apiJson(`/api/workspace/file?path=${encodeURIComponent(relPath)}`);
-      setOpenFilePath(res.path);
-      setOpenFileContent(res.content);
-      setSavedFileContent(res.content);
+      editorSession.finishOpen(ticket, res);
     } catch (err) {
-      onToast?.(err.message);
+      if (editorSession.failOpen(ticket)) onToast?.(err.message);
     }
   };
 
+  const closeFile = () => {
+    if (editorSession.getSnapshot().saving) { onToast?.('Wait for the current save.'); return; }
+    editorSession.close(confirmDiscard);
+  };
+
   const saveFile = async () => {
-    if (!openFilePath || savingFile) return;
-    setSavingFile(true);
+    const ticket = editorSession.beginSave();
+    if (!ticket) return;
     try {
       const res = await apiJson('/api/workspace/file', {
         method: 'PUT',
-        body: JSON.stringify({ path: openFilePath, content: openFileContent, conversationId: conversation?.id }),
+        body: JSON.stringify({ path: ticket.path, content: ticket.content, conversationId: conversation?.id }),
       });
-      setSavedFileContent(openFileContent);
-      onToast?.(`Saved ${openFilePath} (+${res.added || 0}/-${res.removed || 0})`);
+      editorSession.finishSave(ticket, true);
+      onToast?.(`Saved ${ticket.path} (+${res.added || 0}/-${res.removed || 0})`);
       loadFiles();
     } catch (err) {
+      editorSession.finishSave(ticket, false);
       onToast?.(err.message);
-    } finally {
-      setSavingFile(false);
     }
   };
 
@@ -156,7 +161,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
       if (!ta) return;
       const { selectionStart: s, selectionEnd: en } = ta;
       const next = openFileContent.slice(0, s) + '  ' + openFileContent.slice(en);
-      setOpenFileContent(next);
+      if (!editorSession.edit(next)) return;
       requestAnimationFrame(() => {
         ta.selectionStart = ta.selectionEnd = s + 2;
       });
@@ -167,14 +172,29 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
 
   const handleRestoreCheckpoint = async (cpId) => {
     if (!conversation?.id) return;
+    const current = editorSession.getSnapshot();
+    if (current.loading || current.saving) { onToast?.('Wait for the current file request.'); return; }
+    const checkpoint = checkpoints.find(cp => cp.id === cpId);
+    const isOpenFile = checkpoint?.path === current.path;
+    const reloadTicket = isOpenFile ? editorSession.beginOpen(current.path, confirmDiscard, true) : null;
+    if (isOpenFile && reloadTicket === null) return;
     try {
       const res = await apiJson(`/api/conversations/${conversation.id}/checkpoints/${cpId}/restore`, {
         method: 'POST',
       });
       onToast?.(`Undo: ${res.path} (${res.action})`);
       loadFiles();
-      if (openFilePath === res.path) openFile(res.path).catch(() => setOpenFilePath(''));
+      if (reloadTicket !== null) {
+        try {
+          const file = await apiJson(`/api/workspace/file?path=${encodeURIComponent(res.path)}`);
+          editorSession.finishOpen(reloadTicket, file);
+        } catch {
+          // Undo may have removed a newly created file. Do not keep stale contents.
+          editorSession.finishOpen(reloadTicket, { path: '', content: '' });
+        }
+      }
     } catch (err) {
+      if (reloadTicket !== null) editorSession.failOpen(reloadTicket);
       onToast?.(err.message);
     }
   };
@@ -264,13 +284,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
             title={expanded ? 'Restore compact inspector' : 'Expand inspector'} onClick={onToggleExpanded}>
             {expanded ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
           </button>
-          <button type="button" className="icon-btn inspector-close" aria-label="Close inspector" title="Close inspector" onClick={() => {
-              if (isDirty) {
-                onToast?.('Save or close the open file before hiding the inspector.');
-                return;
-              }
-              onClose?.();
-            }}>
+          <button type="button" className="icon-btn inspector-close" aria-label="Close inspector" title="Close inspector" onClick={onClose}>
             <X size={15} aria-hidden="true" />
           </button>
         </div>
@@ -451,9 +465,9 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
             )}
 
             {openFilePath && (
-              <div className="panel-card" style={{ padding: 10, gap: 6 }}>
+              <div className="panel-card" style={{ padding: 10, gap: 6 }} aria-busy={loadingFile || savingFile}>
                 <div className="panel-card-head">
-                  <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }} title={isDirty ? 'Unsaved changes (Ctrl+S to save)' : 'Saved'}>
+                  <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }} title={isDirty ? 'Unsaved draft retained in this workspace until saved or discarded (Ctrl+S to save)' : 'Saved'}>
                     {openFilePath}
                     {isDirty && <span className="dirty-dot" aria-label="Unsaved changes" />}
                   </span>
@@ -462,7 +476,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                       type="button"
                       className="btn-primary auto"
                       style={{ padding: '3px 8px', fontSize: 11.5 }}
-                      disabled={savingFile}
+                      disabled={savingFile || loadingFile || !isDirty}
                       onClick={saveFile}
                     >
                       <Save size={11} /> Save
@@ -471,7 +485,8 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                       type="button"
                       className="btn-secondary"
                       style={{ padding: '3px 8px', fontSize: 11.5 }}
-                      onClick={() => setOpenFilePath('')}
+                      disabled={savingFile}
+                      onClick={closeFile}
                     >
                       Close
                     </button>
@@ -486,7 +501,8 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                     className="editor-box"
                     value={openFileContent}
                     aria-label={`Editing ${openFilePath}`}
-                    onChange={(e) => setOpenFileContent(e.target.value)}
+                    readOnly={loadingFile || savingFile}
+                    onChange={(e) => editorSession.edit(e.target.value)}
                     onKeyDown={handleEditorKeyDown}
                     onScroll={(e) => {
                       if (gutterRef.current) gutterRef.current.scrollTop = e.target.scrollTop;
