@@ -42,6 +42,62 @@ function combineSignal(userSignal, timeoutMs = 120000) {
 }
 
 /* -------------------- GOOGLE GEMINI -------------------- */
+export function buildGeminiContents(messages) {
+  const contents = [];
+
+  for (const m of messages) {
+    if (m.role === 'user') {
+      contents.push({ role: 'user', parts: [{ text: m.content }] });
+    } else if (m.role === 'assistant') {
+      // Verbatim replay preserves exact Gemini thoughtSignature, thought parts, and parallel functionCall order
+      if (Array.isArray(m.geminiParts) && m.geminiParts.length > 0) {
+        contents.push({ role: 'model', parts: m.geminiParts });
+        continue;
+      }
+
+      const parts = [];
+      if (m.content) parts.push({ text: m.content });
+      const calls = m.toolCalls || [];
+      calls.forEach((tc, idx) => {
+        const fc = { name: tc.name, args: tc.args || {} };
+        if (tc.geminiId) fc.id = tc.geminiId;
+        const part = { functionCall: fc };
+        if (tc.thoughtSignature) {
+          part.thoughtSignature = tc.thoughtSignature;
+        } else if (idx === 0) {
+          // Official Gemini fallback for legacy/cross-model history lacking a thought_signature
+          part.thoughtSignature = 'skip_thought_signature_validator';
+        }
+        parts.push(part);
+      });
+      if (parts.length) contents.push({ role: 'model', parts });
+    } else if (m.role === 'tool') {
+      let responseObj;
+      try {
+        const parsed = typeof m.content === 'string' ? JSON.parse(m.content) : m.content;
+        responseObj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? parsed
+          : { result: parsed };
+      } catch {
+        responseObj = { result: m.content };
+      }
+      const fr = { name: m.name, response: responseObj };
+      if (m.geminiId) fr.id = m.geminiId;
+      const frPart = { functionResponse: fr };
+
+      // Gemini requires parallel functionResponse parts grouped inside a single user turn
+      const prev = contents[contents.length - 1];
+      if (prev && prev.role === 'user' && prev.parts.every((p) => p.functionResponse)) {
+        prev.parts.push(frPart);
+      } else {
+        contents.push({ role: 'user', parts: [frPart] });
+      }
+    }
+  }
+
+  return contents;
+}
+
 async function callGemini({ settings, systemPrompt, messages, tools, signal }) {
   const apiKey = resolveProviderApiKey(settings, 'gemini');
   if (!apiKey) throw new Error('Gemini API key missing. Add it in Settings & Brand.');
@@ -49,31 +105,7 @@ async function callGemini({ settings, systemPrompt, messages, tools, signal }) {
   const model = settings.model || 'gemini-2.5-flash';
   const url = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const contents = [];
-  for (const m of messages) {
-    if (m.role === 'user') {
-      contents.push({ role: 'user', parts: [{ text: m.content }] });
-    } else if (m.role === 'assistant') {
-      const parts = [];
-      if (m.content) parts.push({ text: m.content });
-      for (const tc of m.toolCalls || []) {
-        parts.push({ functionCall: { name: tc.name, args: tc.args || {} } });
-      }
-      if (parts.length) contents.push({ role: 'model', parts });
-    } else if (m.role === 'tool') {
-      contents.push({
-        role: 'user',
-        parts: [
-          {
-            functionResponse: {
-              name: m.name,
-              response: { result: m.content },
-            },
-          },
-        ],
-      });
-    }
-  }
+  const contents = buildGeminiContents(messages);
 
   const functionDeclarations = tools.map((t) => ({
     name: t.name,
@@ -114,15 +146,18 @@ async function callGemini({ settings, systemPrompt, messages, tools, signal }) {
     } else if (p.text) {
       text += p.text;
     } else if (p.functionCall) {
+      const sig = p.thoughtSignature || p.thought_signature;
       toolCalls.push({
-        id: `call_${Date.now()}_${toolCalls.length}`,
+        id: p.functionCall.id || `call_${Date.now()}_${toolCalls.length}`,
+        geminiId: p.functionCall.id || undefined,
         name: p.functionCall.name,
         args: p.functionCall.args || {},
+        ...(sig ? { thoughtSignature: sig } : {}),
       });
     }
   }
 
-  return { text, thinking, toolCalls };
+  return { text, thinking, toolCalls, geminiParts: parts };
 }
 
 /* -------------------- OPENAI & COMPATIBLE (KILO, OPENCODE, OPENROUTER, GROQ, LM STUDIO, CUSTOM) -------------------- */

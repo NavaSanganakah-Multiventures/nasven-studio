@@ -100,10 +100,13 @@ function buildConversationMessagesForLLM(conv) {
       out.push({
         role: 'assistant',
         content: m.content || '',
+        ...(Array.isArray(m.geminiParts) ? { geminiParts: m.geminiParts } : {}),
         toolCalls: (m.toolCalls || []).map((tc) => ({
           id: tc.id,
           name: tc.name,
           args: tc.args || {},
+          ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
+          ...(tc.geminiId ? { geminiId: tc.geminiId } : {}),
         })),
       });
       for (const tc of m.toolCalls || []) {
@@ -112,6 +115,7 @@ function buildConversationMessagesForLLM(conv) {
             role: 'tool',
             toolCallId: tc.id,
             name: tc.name,
+            ...(tc.geminiId ? { geminiId: tc.geminiId } : {}),
             content: typeof tc.result === 'string' ? tc.result : JSON.stringify(tc.result),
           });
         }
@@ -288,6 +292,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
         role: 'assistant',
         content: response.text || '',
         thinking: response.thinking || '',
+        ...(Array.isArray(response.geminiParts) ? { geminiParts: response.geminiParts } : {}),
         toolCalls: [],
         createdAt: new Date().toISOString(),
         provider: settings.provider,
@@ -314,6 +319,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
       llmMessages.push({
         role: 'assistant',
         content: assistantMsg.content,
+        ...(Array.isArray(response.geminiParts) ? { geminiParts: response.geminiParts } : {}),
         toolCalls,
       });
 
@@ -324,6 +330,8 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
           id: tc.id || crypto.randomUUID(),
           name: tc.name,
           args: tc.args || {},
+          ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
+          ...(tc.geminiId ? { geminiId: tc.geminiId } : {}),
           status: 'running',
           startedAt: new Date().toISOString(),
         };
@@ -451,6 +459,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
           role: 'tool',
           toolCallId: tc.id,
           name: tc.name,
+          ...(tc.geminiId ? { geminiId: tc.geminiId } : {}),
           content: JSON.stringify(callRecord.result),
         });
       }

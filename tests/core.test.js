@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test';
 
 import { isInsideAllowedRoot, parseFrontmatter } from '../server/customizations.js';
 import { startServer, stopAllServices } from '../server/index.js';
+import { buildGeminiContents } from '../server/llm.js';
 import { getMode, getModes } from '../server/modes.js';
 import { getProviderPreset, listProviderPresets } from '../server/providers.js';
 import { executeTool } from '../server/tools.js';
@@ -249,5 +250,40 @@ describe('HTTP API security & core flows', () => {
     await new Promise((r) => setTimeout(r, 350));
     const check = await (await fetch(`${baseUrl}/api/tasks/${started.task.id}`)).json();
     assert.match(check.task.output, /bg-ok/);
+  });
+
+  it('preserves Gemini thoughtSignature verbatim and groups parallel functionResponses', () => {
+    const rawParts = [
+      { functionCall: { name: 'list_dir', args: {}, id: 'fc1' }, thoughtSignature: 'sig-abc-123' },
+      { functionCall: { name: 'get_diff', args: {}, id: 'fc2' } },
+    ];
+    const contents = buildGeminiContents([
+      { role: 'user', content: 'inspect repo' },
+      { role: 'assistant', content: '', geminiParts: rawParts, toolCalls: [] },
+      { role: 'tool', name: 'list_dir', geminiId: 'fc1', content: '{"ok":true,"entries":[]}' },
+      { role: 'tool', name: 'get_diff', geminiId: 'fc2', content: '{"ok":true,"diff":""}' },
+    ]);
+    assert.equal(contents.length, 3);
+    assert.equal(contents[1].role, 'model');
+    assert.equal(contents[1].parts[0].thoughtSignature, 'sig-abc-123');
+    assert.equal(contents[2].role, 'user');
+    assert.equal(contents[2].parts.length, 2);
+    assert.equal(contents[2].parts[0].functionResponse.id, 'fc1');
+    assert.equal(contents[2].parts[1].functionResponse.id, 'fc2');
+
+    // Legacy history without geminiParts gets official fallback sentinel on first functionCall only
+    const legacy = buildGeminiContents([
+      { role: 'user', content: 'hi' },
+      {
+        role: 'assistant',
+        content: '',
+        toolCalls: [
+          { name: 'run_command', args: { command: 'ls' } },
+          { name: 'get_diff', args: {} },
+        ],
+      },
+    ]);
+    assert.equal(legacy[1].parts[0].thoughtSignature, 'skip_thought_signature_validator');
+    assert.equal(legacy[1].parts[1].thoughtSignature, undefined);
   });
 });

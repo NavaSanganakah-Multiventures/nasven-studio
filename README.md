@@ -6,9 +6,10 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ---
 
-## Features (v1.3.0)
+## Features (v1.3.1)
 
 - **Antigravity-Grade Coding Toolset**: `list_dir`, `find_files`, `search_files`, `get_file_outline` (JS/TS/Python/Go/Rust symbols), `read_file`, `write_file`, `replace_in_file`, `multi_replace_in_file`, `delete_file`, `get_diff`, `run_command`, `manage_task`, `list_skills`, `lookup_skill`, `update_steps`, `create_artifact`, and `spawn_subagent`.
+- **Gemini 2.5 / 3 / 4 Native Tool Compatibility**: Full verbatim `thoughtSignature` preservation and parallel `functionResponse` grouping (fixes HTTP 400 `missing thought_signature` errors).
 - **Live Unified Diffs & Built-in Quick Editor**: Colored `+`/`-` diffs appear inline in chat tool cards and the **Files** tab; click any file in the workspace tree to view and edit it live!
 - **Persistent Shell & Background Processes**: `cd`-tracking workspace shell with `↑/↓` command history, plus a **Tasks** manager to start, inspect live logs, and stop long-running dev servers/watchers.
 - **Built-in Coding Mastery Skills**: Ships with `feature-builder`, `bug-hunter`, `code-refactor`, `security-audit`, `modern-ui-craft`, and `commit-conventions` — invoke via `@skill-name` in chat or click **Run** in **Skills**.
@@ -23,8 +24,8 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ### Option 1 — Download Ready `.exe` Installer (Recommended)
 The **Build Desktop App (Windows)** GitHub Actions workflow automatically runs tests and builds both:
-- `Nasven Studio-1.3.0-x64-Setup.exe` (Windows Installer)
-- `Nasven Studio-1.3.0-x64-Portable.exe` (No-install Portable App)
+- `Nasven Studio-1.3.1-x64-Setup.exe` (Windows Installer)
+- `Nasven Studio-1.3.1-x64-Portable.exe` (No-install Portable App)
 
 Download from **[Releases](https://github.com/NavaSanganakah-Multiventures/nasven-studio/releases)** or **Actions → latest workflow run → Artifacts → `windows-desktop-app`**.
 
