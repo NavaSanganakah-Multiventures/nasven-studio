@@ -322,7 +322,7 @@ export default function ChatView({
                     key={p.title}
                     type="button"
                     className="prompt-card"
-                    onClick={() => onSend(p.title)}
+                    onClick={() => { setInput(p.title); setShowSlash(false); setMentionQuery(null); inputRef.current?.focus(); }}
                   >
                     <strong>
                       {p.icon} {p.title}
@@ -414,7 +414,8 @@ export default function ChatView({
               ref={inputRef}
               id="chat-composer-input"
               className="composer-input"
-              placeholder={`Message ${brand.appName}... (Ctrl+K commands · / slash · @ skills & @file · /undo)`}
+              aria-label={`Message ${brand.appName}`}
+              placeholder={`Ask ${brand.appName} to inspect, plan or build…`}
               value={input}
               onChange={handleChange}
               onKeyDown={handleKeyDown}
@@ -437,10 +438,9 @@ export default function ChatView({
                     ))}
                   </select>
                 )}
-                <span className="pill">
-                  <Bot size={11} />
-                  {activeAgentLabel}
-                </span>
+                <button type="button" className="pill pill-btn model-control" title={`Open model settings, current agent: ${activeAgentLabel}`} aria-label={`Open model settings, current agent: ${activeAgentLabel}`} onClick={onOpenSettings}>
+                  <Bot size={11} /><span>{activeAgentLabel}</span>
+                </button>
                 <span className="pill">
                   {skills.filter((s) => s.enabled).length} skills
                 </span>

@@ -10,6 +10,8 @@ import {
   Folder,
   GitCompare,
   Layers,
+  LayoutGrid,
+  ChevronRight,
   ListChecks,
   Loader2,
   Play,
@@ -22,6 +24,7 @@ import {
 import { apiJson } from '../lib/api.js';
 import { renderSafeMarkdown } from '../lib/markdown.js';
 import DiffViewer from './DiffViewer.jsx';
+import { summarizeWorkspace } from '../lib/workspace-view.js';
 
 export default function AuxPane({ conversation, activeTab, setActiveTab, onToast, mobileOpen, activityLog = [], runStatus = '' }) {
   const [selectedArtId, setSelectedArtId] = useState(null);
@@ -53,6 +56,13 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
   const artifacts = conversation?.artifacts || [];
   const subagents = conversation?.subagents || [];
   const steps = conversation?.steps || [];
+  const summary = summarizeWorkspace(conversation, activityLog);
+  const tabsRef = React.useRef(null);
+  const openOverviewTab = (tab) => {
+    // Focus a persistent tab before the overview shortcut is unmounted.
+    tabsRef.current?.querySelector(`#workspace-tab-${tab}`)?.focus();
+    setActiveTab(tab);
+  };
 
   useEffect(() => {
     if (artifacts.length > 0 && !artifacts.some((a) => a.id === selectedArtId)) {
@@ -243,52 +253,72 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
 
   return (
     <aside className={`aux-pane ${mobileOpen ? 'mobile-open' : ''}`}>
-      <div className="aux-tabs">
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'artifacts' ? 'active' : ''}`}
-          onClick={() => setActiveTab('artifacts')}
-        >
-          <Layers size={13} /> Artifacts {artifacts.length > 0 && `(${artifacts.length})`}
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'files' ? 'active' : ''}`}
-          onClick={() => setActiveTab('files')}
-        >
-          <GitCompare size={13} /> Files
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'activity' ? 'active' : ''}`}
-          onClick={() => setActiveTab('activity')}
-        >
-          <Activity size={13} /> Activity {activityLog.length > 0 && `(${activityLog.length})`}
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'subagents' ? 'active' : ''}`}
-          onClick={() => setActiveTab('subagents')}
-        >
-          <Cpu size={13} /> Subagents {subagents.length > 0 && `(${subagents.length})`}
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'tasks' ? 'active' : ''}`}
-          onClick={() => setActiveTab('tasks')}
-        >
-          <ListChecks size={13} /> Mission
-        </button>
-        <button
-          type="button"
-          className={`aux-tab ${activeTab === 'terminal' ? 'active' : ''}`}
-          onClick={() => setActiveTab('terminal')}
-        >
-          <Terminal size={13} /> Shell
-        </button>
+      <div className="aux-heading"><span>Workspace</span><small>Inspect & review</small></div>
+      <div className="aux-tabs" ref={tabsRef} role="tablist" aria-label="Workspace panels" onKeyDown={(event) => {
+        const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'));
+        const current = tabs.indexOf(event.target);
+        if (current < 0) return;
+        let next;
+        if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+        else if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = tabs.length - 1;
+        else return;
+        event.preventDefault();
+        tabs[next].focus();
+        tabs[next].click();
+      }}>
+        {[
+          ['overview', LayoutGrid, 'Overview'],
+          ['artifacts', Layers, `Artifacts${artifacts.length ? ` (${artifacts.length})` : ''}`],
+          ['files', GitCompare, 'Review & files'],
+          ['activity', Activity, `Activity${activityLog.length ? ` (${activityLog.length})` : ''}`],
+          ['subagents', Cpu, `Subagents${subagents.length ? ` (${subagents.length})` : ''}`],
+          ['tasks', ListChecks, 'Mission'],
+          ['terminal', Terminal, 'Terminal'],
+        ].map(([tab, Icon, label]) => (
+          <button key={tab} type="button" id={`workspace-tab-${tab}`} role="tab" aria-selected={activeTab === tab}
+            aria-controls="workspace-panel" tabIndex={activeTab === tab ? 0 : -1}
+            className={`aux-tab ${activeTab === tab ? 'active' : ''}`} onClick={() => setActiveTab(tab)}>
+            <Icon size={13} aria-hidden="true" /> {label}
+          </button>
+        ))}
       </div>
 
-      <div className="aux-content">
+      <div className="aux-content" id="workspace-panel" role="tabpanel" aria-labelledby={`workspace-tab-${activeTab}`} tabIndex={0}>
+        {activeTab === 'overview' && (
+          <div className="studio-overview">
+            <section className="overview-card" aria-label="Mission overview">
+              <div className="overview-card-header"><ListChecks size={17} /><h3>Mission progress</h3><span>{summary.done}/{summary.total}</span></div>
+              {summary.total > 0 && (
+                <div className="mission-progress" role="progressbar" aria-label="Mission steps completed" aria-valuenow={summary.done} aria-valuemax={summary.total}>
+                  <div style={{ width: `${Math.round(summary.done / summary.total * 100)}%` }} />
+                </div>
+              )}
+              <p>{summary.total ? `${summary.total - summary.done} checklist items remaining` : 'A checklist appears when the agent records a plan.'}</p>
+              <button type="button" className="overview-link" onClick={() => openOverviewTab('tasks')}>View mission <ChevronRight size={15} /></button>
+            </section>
+            <section className="overview-card" aria-label="Workspace tools">
+              <div className="overview-card-header"><LayoutGrid size={17} /><h3>Workspace tools</h3></div>
+              {[
+                ['files', GitCompare, 'Review & files', 'Inspect changes and workspace files'],
+                ['terminal', Terminal, 'Terminal', 'Open the workspace shell'],
+                ['activity', Activity, 'Activity', `${summary.active} active entries`],
+                ['artifacts', Layers, 'Artifacts', `${summary.artifacts} created`],
+                ['subagents', Cpu, 'Subagents', `${summary.subagents} in this conversation`],
+              ].map(([tab, Icon, label, detail]) => (
+                <button key={tab} type="button" className="overview-tool" onClick={() => openOverviewTab(tab)}>
+                  <Icon size={17} aria-hidden="true" /><span><strong>{label}</strong><small>{detail}</small></span><ChevronRight size={15} aria-hidden="true" />
+                </button>
+              ))}
+            </section>
+            <section className="overview-card" aria-label="Recent activity">
+              <div className="overview-card-header"><Activity size={17} /><h3>Recent activity</h3></div>
+              {summary.recent.length ? summary.recent.map(entry => <div key={entry.id} className="overview-activity"><span>{entry.label}</span><span className={`overview-status ${entry.status}`}>{entry.status}</span></div>) : <p>No activity in this session yet.</p>}
+              <button type="button" className="overview-link" onClick={() => openOverviewTab('activity')}>Open activity timeline <ChevronRight size={15} /></button>
+            </section>
+          </div>
+        )}
         {activeTab === 'artifacts' && (
           <>
             {artifacts.length === 0 ? (

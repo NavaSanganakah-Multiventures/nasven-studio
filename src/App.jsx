@@ -11,10 +11,13 @@ import {
   Plus,
   Puzzle,
   ScrollText,
+  Search,
+  PanelLeftClose,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { apiJson, streamChat } from './lib/api.js';
+import { filterConversations } from './lib/workspace-view.js';
 import { startStep, finishStep, closePendingActivity, settleCompletedTurn, hookActivity } from './lib/activity.js';
 import ChatView, { SLASH_COMMANDS } from './components/ChatView.jsx';
 import AuxPane from './components/AuxPane.jsx';
@@ -61,9 +64,10 @@ export default function App() {
   const [convList, setConvList] = useState([]);
   const [activeConv, setActiveConv] = useState(null);
   const [page, setPage] = useState('workspace');
-  const [auxTab, setAuxTab] = useState('artifacts');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [auxOpen, setAuxOpen] = useState(true);
+  const [auxTab, setAuxTab] = useState('overview');
+  const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 720);
+  const [auxOpen, setAuxOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 1080);
+  const [conversationQuery, setConversationQuery] = useState('');
   const [isRunning, setIsRunning] = useState(false);
   const [toast, setToast] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -71,6 +75,18 @@ export default function App() {
   const [activityLog, setActivityLog] = useState([]);
   const [runStatus, setRunStatus] = useState('');
   const abortRef = useRef(null);
+  const sidebarToggleRef = useRef(null);
+  const sidebarCloseRef = useRef(null);
+  const conversationSearchRef = useRef(null);
+  const previousSidebarOpen = useRef(sidebarOpen);
+
+  useEffect(() => {
+    if (previousSidebarOpen.current === sidebarOpen) return;
+    previousSidebarOpen.current = sidebarOpen;
+    if (!window.matchMedia('(max-width: 720px)').matches) return;
+    const target = sidebarOpen ? sidebarCloseRef.current : sidebarToggleRef.current;
+    target?.focus();
+  }, [sidebarOpen]);
 
   const pushActivity = useCallback((entry) => {
     setActivityLog((prev) => [...prev.slice(-199), { id: crypto.randomUUID(), ts: Date.now(), ...entry }]);
@@ -185,6 +201,7 @@ export default function App() {
       body: JSON.stringify({ title: 'New Conversation' }),
     });
     setActiveConv(created);
+    setConversationQuery('');
     await refreshConvList();
     setPage('workspace');
     setActivityLog([]);
@@ -193,7 +210,10 @@ export default function App() {
 
   const handleDeleteConversation = async (e, id) => {
     e.stopPropagation();
+    const deleteButton = e.currentTarget;
     await apiJson(`/api/conversations/${id}`, { method: 'DELETE' });
+    // Keep keyboard focus in the conversation list when its button disappears.
+    if (document.activeElement === deleteButton) conversationSearchRef.current?.focus();
     const list = await refreshConvList();
     if (activeConv?.id === id) {
       if (list.length > 0) {
@@ -484,8 +504,12 @@ export default function App() {
     })),
   ];
 
+  const visibleConversations = filterConversations(convList, conversationQuery);
+  const workspacePath = settings.resolvedWorkspaceDir || settings.workspaceDir || './sample-workspace';
+  const workspaceName = workspacePath.split(/[/\\]+/).filter(Boolean).at(-1) || 'Workspace';
+
   return (
-    <div className="app-shell">
+    <div className="app-shell studio-workbench">
       <div className="app-row">
       {/* LEFT SIDEBAR */}
       <aside className={`sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
@@ -495,8 +519,13 @@ export default function App() {
             <div className="brand-name">{brand.appName}</div>
             <div className="brand-tagline">{brand.tagline}</div>
           </div>
+          <button type="button" className="icon-btn sidebar-close" ref={sidebarCloseRef} aria-label="Close sidebar" title="Close sidebar" onClick={() => setSidebarOpen(false)}><PanelLeftClose size={16} /></button>
         </div>
 
+        <div className="workspace-identity" title={workspacePath}>
+          <FolderGit2 size={18} />
+          <div><small>Current workspace</small><strong>{workspaceName}</strong></div>
+        </div>
         <div className="sidebar-action">
           <button
             id="new-conversation-btn"
@@ -504,11 +533,38 @@ export default function App() {
             className="btn-primary"
             onClick={handleNewConversation}
           >
-            <Plus size={15} /> New Conversation
+            <Plus size={15} /> New conversation
           </button>
         </div>
 
-        <nav className="sidebar-nav">
+
+
+        <div className="sidebar-section-label">
+          <span>Conversations</span>
+          <span aria-live="polite" aria-atomic="true">{conversationQuery.trim() ? `${visibleConversations.length} of ${convList.length} conversations` : `${convList.length} ${convList.length === 1 ? 'conversation' : 'conversations'}`}</span>
+        </div>
+
+        <label className="conversation-search">
+          <Search size={14} aria-hidden="true" />
+          <input ref={conversationSearchRef} aria-label="Search conversations" placeholder="Find a conversation" value={conversationQuery} onChange={(e) => setConversationQuery(e.target.value)} />
+        </label>
+        <div className="conv-list">
+          {visibleConversations.length === 0 && <p className="conversation-empty">{conversationQuery.trim() ? 'No matching conversations' : 'No conversations yet'}</p>}
+          {visibleConversations.map((c) => (
+            <div key={c.id} className={`conv-item ${activeConv?.id === c.id && page === 'workspace' ? 'active' : ''}`}>
+              <button type="button" className="conv-open" aria-label={`Open conversation ${c.title || 'Untitled'}`} aria-current={activeConv?.id === c.id && page === 'workspace' ? 'true' : undefined} onClick={() => loadConversation(c.id)}>
+                <MessageSquare size={13} style={{ flexShrink: 0 }} />
+                <span className="conv-title">{c.title || 'Untitled'}</span>
+              </button>
+              <button type="button" className="conv-del" aria-label={`Delete conversation ${c.title || 'Untitled'}`} title="Delete conversation" onClick={(e) => handleDeleteConversation(e, c.id)}>
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <nav className="sidebar-nav" aria-label="Studio navigation">
+          <div className="nav-section-title">Workspace tools</div>
           <button
             type="button"
             className={`nav-item ${page === 'workspace' ? 'active' : ''}`}
@@ -569,41 +625,6 @@ export default function App() {
           </button>
         </nav>
 
-        <div className="sidebar-section-label">
-          <span>History</span>
-          <span>{convList.length}</span>
-        </div>
-
-        <div className="conv-list">
-          {convList.map((c) => (
-            <div
-              key={c.id}
-              role="button"
-              tabIndex={0}
-              aria-label={`Open conversation ${c.title || ''}`}
-              className={`conv-item ${activeConv?.id === c.id && page === 'workspace' ? 'active' : ''}`}
-              onClick={() => loadConversation(c.id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  loadConversation(c.id);
-                }
-              }}
-            >
-              <MessageSquare size={13} style={{ flexShrink: 0 }} />
-              <span className="conv-title">{c.title}</span>
-              <button
-                type="button"
-                className="conv-del"
-                title="Delete conversation"
-                onClick={(e) => handleDeleteConversation(e, c.id)}
-              >
-                <Trash2 size={12} />
-              </button>
-            </div>
-          ))}
-        </div>
-
         <div className="sidebar-footer">
           <span
             className={`status-dot ${
@@ -627,7 +648,10 @@ export default function App() {
             type="button"
             className="icon-btn"
             onClick={() => setSidebarOpen((v) => !v)}
+            ref={sidebarToggleRef}
             title="Toggle sidebar"
+            aria-label="Toggle sidebar"
+            aria-expanded={sidebarOpen}
           >
             <Menu size={17} />
           </button>
@@ -650,9 +674,8 @@ export default function App() {
 
           <div className="topbar-spacer" />
 
-          <span className="pill" title={settings.resolvedWorkspaceDir || settings.workspaceDir}>
-            <FolderGit2 size={12} />
-            {settings.workspaceDir || './sample-workspace'}
+          <span className="pill workspace-path-pill" title={workspacePath}>
+            <FolderGit2 size={12} /><span>{workspaceName}</span>
           </span>
 
           <button
@@ -670,7 +693,9 @@ export default function App() {
               type="button"
               className={`icon-btn ${auxOpen ? 'active' : ''}`}
               onClick={() => setAuxOpen((v) => !v)}
-              title="Toggle auxiliary pane"
+              title="Toggle overview and workspace panels"
+              aria-label="Toggle overview and workspace panels"
+              aria-expanded={auxOpen}
             >
               <PanelRight size={17} />
             </button>
