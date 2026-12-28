@@ -16,6 +16,14 @@ export function closePendingActivity(entries, status) {
     : entry);
 }
 
+// A verified normal terminal event settles thinking steps; never infer tool success
+// for a tool whose individual result is missing.
+export function settleCompletedTurn(entries) {
+  return closePendingActivity(entries.map((entry) => entry.kind === 'step' && entry.status === 'running'
+    ? { ...entry, status: 'done', label: `Step ${entry.step} · completed` }
+    : entry), 'incomplete');
+}
+
 export function hookActivity(event) {
   return {
     kind: 'hook',

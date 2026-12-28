@@ -15,7 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiJson, streamChat } from './lib/api.js';
-import { startStep, finishStep, closePendingActivity, hookActivity } from './lib/activity.js';
+import { startStep, finishStep, closePendingActivity, settleCompletedTurn, hookActivity } from './lib/activity.js';
 import ChatView, { SLASH_COMMANDS } from './components/ChatView.jsx';
 import AuxPane from './components/AuxPane.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
@@ -313,7 +313,7 @@ export default function App() {
             refreshCustomizations();
           } else if (event === 'done' && data.conversation) {
             setRunStatus('');
-            setActivityLog((prev) => closePendingActivity(prev, 'incomplete'));
+            setActivityLog(settleCompletedTurn);
             pushActivity({ kind: 'status', label: 'Turn ended · response received', status: 'done' });
             setActiveConv(data.conversation);
             refreshConvList();

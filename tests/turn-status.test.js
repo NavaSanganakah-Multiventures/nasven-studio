@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { startStep, finishStep, closePendingActivity, hookActivity } from '../src/lib/activity.js';
+import { startStep, finishStep, closePendingActivity, settleCompletedTurn, hookActivity } from '../src/lib/activity.js';
 
 // Use isolated test storage and a deterministic model stub; no real provider,
 // credentials, external process or workspace writes are needed.
@@ -97,4 +97,13 @@ test('Activity distinguishes failed/incomplete steps and hook results', () => {
   assert.equal(hookActivity({ hookName: 'audit', exitCode: 0, durationMs: 8 }).status, 'done');
   assert.equal(hookActivity({ hookName: 'audit', exitCode: 0, durationMs: 8 }).detail, '8 ms');
   assert.equal(hookActivity({ hookName: 'audit', exitCode: 1 }).status, 'error');
+});
+
+test('normal terminal event settles unfinished thinking indicators but never assumes tool success', () => {
+  const entries = [
+    { kind: 'step', step: 1, status: 'error' },
+    { kind: 'step', step: 2, status: 'running' },
+    { kind: 'tool', status: 'awaiting' },
+  ];
+  assert.deepEqual(settleCompletedTurn(entries).map(e => e.status), ['error', 'done', 'incomplete']);
 });
