@@ -184,3 +184,88 @@ test('legacy invalid fallback configuration fails closed and permits saving othe
   assert.equal(updated.fallbackEnabled, false);
   assert.equal(updated.fallbackRoutesInvalid, false);
 });
+
+test('explicit Continue task carries the previous incomplete checklist and rejects stale continuation IDs', async () => {
+  saveSettings({provider: 'custom', model: 'stub', baseUrl: 'http://127.0.0.1:4101/v1',
+    fallbackEnabled: false, enableHooks: false, activeAgent: 'builtin', activeMode: 'code', permissionMode: 'ask', maxSteps: 1});
+  const conv = createConversation('Continue fixture'), events = [];
+  const run = async (responses, continuationId) => {
+    let calls = 0;
+    globalThis.fetch = async (_url, options) => {
+      const body = JSON.parse(options.body);
+      if (continuationId) {
+        assert.match(body.messages[0].content, /Explicit task continuation/);
+        assert.equal(body.messages.filter(m => m.role === 'user').at(-1).content, 'Fixture task');
+      }
+      const message = responses[calls++];
+      assert.ok(message, 'unexpected model request');
+      return new Response(JSON.stringify({ choices: [{ message }] }));
+    };
+    await runAgentTurn({convId: conv.id, userMessage: 'Fixture task', sendEvent(event, data) { events.push({event, data}); }, continuationId});
+  };
+  try {
+    await run([tool('update_steps', {steps: [{title: 'Verify fixture', status: 'pending'}]}, 'checklist')]);
+    const first = getConversation(conv.id).messages.at(-1);
+    assert.equal(first.continuation.allowed, true);
+    assert.equal(first.continuation.checklist[0].status, 'pending');
+    await run([{content: 'Partial progress'}], first.id);
+    const second = getConversation(conv.id).messages.at(-1);
+    assert.equal(second.continuation.reason, 'pending_tasks');
+    assert.equal(second.continuation.checklist[0].status, 'pending');
+    assert.equal(getConversation(conv.id).messages.filter(m => m.role === 'user').at(-1).content, 'Fixture task');
+    await assert.rejects(runAgentTurn({convId: conv.id, userMessage: 'Continue', sendEvent() {}, continuationId: first.id}), /no longer available/);
+    saveSettings({maxSteps: 2});
+    await run([tool('update_steps', {steps: [{title: 'Verify fixture', status: 'done'}]}, 'finish'), {content: 'Fixture verified'}], second.id);
+    assert.equal(terminals(events).at(-1).event, 'done');
+    assert.equal(getConversation(conv.id).messages.at(-1).content, 'Fixture verified');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('repeated workspace-boundary errors stop before exhausting steps and skip remaining tool calls', async () => {
+  saveSettings({provider: 'custom', model: 'stub', baseUrl: 'http://127.0.0.1:4101/v1',
+    fallbackEnabled: false, enableHooks: false, activeAgent: 'builtin', activeMode: 'code', permissionMode: 'auto', maxSteps: 12});
+  const conv = createConversation('Blocked fixture'), events = [];
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    assert.ok(calls <= 2, 'agent should not spend more calls on repeated workspace errors');
+    const message = tool('run_command', {command: 'cd ..'}, 'blocked-' + calls);
+    if (calls === 2) message.tool_calls.push(...tool('list_dir', {path: '.'}, 'should-skip').tool_calls);
+    return new Response(JSON.stringify({ choices: [{ message }] }));
+  };
+  try {
+    await runAgentTurn({convId: conv.id, userMessage: 'Inspect fixture', sendEvent(event, data) { events.push({event, data}); }});
+    assert.equal(calls, 2);
+    const end = terminals(events).at(-1);
+    assert.equal(end.event, 'incomplete');
+    assert.equal(end.data.reason, 'blocked_workspace');
+    assert.equal(end.data.stepsUsed, 2);
+    assert.equal(events.filter(e => e.event === 'tool_start').length, 2);
+    const conversation = getConversation(conv.id);
+    assert.equal(conversation.messages.at(-1).continuation.allowed, false);
+    assert.match(conversation.messages.at(-1).content, /Workspace selector/);
+    assert.equal(conversation.messages.flatMap(m => m.toolCalls || []).at(-1).result.ok, false);
+    assert.match(conversation.messages.flatMap(m => m.toolCalls || []).at(-1).result.error, /Not executed/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test('alternating directory failure codes count together and a wrapped cd does not execute', async () => {
+  saveSettings({provider: 'custom', model: 'stub', baseUrl: 'http://127.0.0.1:4101/v1',
+    fallbackEnabled: false, enableHooks: false, activeAgent: 'builtin', activeMode: 'code', permissionMode: 'auto', maxSteps: 12});
+  const conv = createConversation('Alternating directory fixture'), events = [];
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    assert.ok(calls <= 2);
+    const command = calls === 1 ? 'cd ..' : '(cd missing-fixture && pwd)';
+    return new Response(JSON.stringify({choices: [{message: tool('run_command', {command}, 'directory-' + calls)}]}));
+  };
+  try {
+    await runAgentTurn({convId: conv.id, userMessage: 'Inspect fixture', sendEvent(event, data) { events.push({event, data}); }});
+    assert.equal(calls, 2);
+    assert.equal(terminals(events).at(-1).data.reason, 'blocked_workspace');
+    const results = getConversation(conv.id).messages.flatMap(m => m.toolCalls || []).map(tc => tc.result.errorCode);
+    assert.deepEqual(results, ['WORKSPACE_OUTSIDE', 'DIRECTORY_COMMAND_INVALID']);
+  } finally { globalThis.fetch = originalFetch; }
+});

@@ -44,6 +44,9 @@ function isInsideWorkspace(targetPath, ws) {
 
 export function parseDirectoryChange(command, platform = process.platform) {
   const value = String(command || '').trim();
+  // A wrapped leading cd is not a single directory-change operation. Reject it
+  // with the same guidance instead of executing an ambiguous compound command.
+  if (/^\(\s*cd(?:\s|$)/i.test(value)) return { error: 'Run cd as a separate command; use the Workspace selector for another project.' };
   if (!/^cd(?:\s|$)/i.test(value)) return null;
   let target = value.slice(2).trim();
   if (platform === 'win32') target = target.replace(/^\/d(?:\s+|$)/i, '').trim();
@@ -76,7 +79,7 @@ export function runPersistentCommand(command, { timeoutMs = 20000, useTrackedCwd
   const directoryChange = useTrackedCwd ? parseDirectoryChange(trimmed) : null;
   if (directoryChange?.error) {
     return Promise.resolve({ command: trimmed, cwd, exitCode: 1, stdout: '',
-      stderr: directoryChange.error, durationMs: Date.now() - start });
+      stderr: directoryChange.error, errorCode: 'DIRECTORY_COMMAND_INVALID', durationMs: Date.now() - start });
   }
   if (directoryChange) {
     const rawTarget = directoryChange.target;
@@ -88,6 +91,7 @@ export function runPersistentCommand(command, { timeoutMs = 20000, useTrackedCwd
         exitCode: 1,
         stdout: '',
         stderr: `Directory not found: ${rawTarget}`,
+        errorCode: 'DIRECTORY_NOT_FOUND',
         durationMs: Date.now() - start,
       });
     }
@@ -98,6 +102,7 @@ export function runPersistentCommand(command, { timeoutMs = 20000, useTrackedCwd
         exitCode: 1,
         stdout: '',
         stderr: `Blocked: cannot cd outside active workspace (${ws}). Select the project folder in the Workspace selector first.`,
+        errorCode: 'WORKSPACE_OUTSIDE',
         durationMs: Date.now() - start,
       });
     }

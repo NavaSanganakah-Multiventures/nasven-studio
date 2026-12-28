@@ -162,6 +162,7 @@ export default function ChatView({
   conversation,
   isRunning,
   onSend,
+  onContinue,
   onStop,
   onApprove,
   onSlashNavigate,
@@ -355,6 +356,12 @@ export default function ChatView({
                       className="prose"
                       dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(m.content) }}
                     />
+                  )}
+                  {m.id === messages.at(-1)?.id && m.statusNote && m.continuation?.allowed === true && !isRunning && (settings.activeAgent || 'builtin') === 'builtin' && (
+                    <div className="row-gap">
+                      <button type="button" className="btn-secondary" onClick={() => onContinue?.(m.id)}>Continue task</button>
+                      <small>Review prior tool results; continues with a new bounded turn.</small>
+                    </div>
                   )}
                 </div>
               )

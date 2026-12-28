@@ -255,7 +255,7 @@ export default function App() {
     }
   };
 
-  const handleSend = async (text) => {
+  const handleSend = async (text, continuationId) => {
     if (!activeConv || isRunning || workspaceSwitchingRef.current) return;
     setIsRunning(true);
     const controller = new AbortController();
@@ -385,7 +385,7 @@ export default function App() {
             showToast(data.message || 'Error during turn');
           }
         },
-        controller.signal
+        controller.signal, continuationId
       );
     } catch (err) {
       setActivityLog((prev) => closePendingActivity(prev, err.name === 'AbortError' ? 'stopped' : 'error'));
@@ -770,6 +770,7 @@ export default function App() {
               conversation={activeConv}
               isRunning={isRunning}
               onSend={handleSend}
+              onContinue={id => handleSend('Continue unfinished task', id)}
               onStop={handleStop}
               onApprove={handleApprove}
               onSlashNavigate={handleSlashNavigate}

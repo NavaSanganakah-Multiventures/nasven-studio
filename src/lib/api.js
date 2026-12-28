@@ -10,11 +10,11 @@ export async function apiJson(url, options = {}) {
   return data;
 }
 
-export async function streamChat(convId, message, onEvent, signal) {
+export async function streamChat(convId, message, onEvent, signal, continuationId) {
   const res = await fetch(`/api/conversations/${convId}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, ...(continuationId ? { continuationId } : {}) }),
     signal,
   });
   if (!res.ok || !res.body) {
