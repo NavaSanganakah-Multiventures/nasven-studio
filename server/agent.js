@@ -301,14 +301,18 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
   const updatedConv = getConversation(convId);
   const llmMessages = buildConversationMessagesForLLM(updatedConv);
 
+  let stepsUsed = 0;
+  let endReason = 'step_limit';
+  // Only a checklist explicitly updated in this turn can determine its outcome.
+  // Keep earlier conversation checklists intact for the user to reference.
+  let turnChecklist = null;
   try {
     for (let stepIdx = 0; stepIdx < maxSteps; stepIdx++) {
-      if (controller.signal.aborted) {
-        sendEvent('stopped', { reason: 'Cancelled by user' });
-        break;
-      }
-
-      sendEvent('status', { state: 'thinking', step: stepIdx + 1 });
+      if (controller.signal.aborted) break;
+      stepsUsed = stepIdx + 1;
+      let stepFailed = false;
+      sendEvent('status', { state: 'thinking', step: stepsUsed });
+      if (controller.signal.aborted) break;
 
       const response = await callLLM({
         settings,
@@ -345,7 +349,13 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
       sendEvent('assistant_message', { message: assistantMsg });
 
       const toolCalls = response.toolCalls || [];
-      if (toolCalls.length === 0) break;
+      if (toolCalls.length === 0) {
+        if (controller.signal.aborted) break;
+        const pending = (turnChecklist || []).some((entry) => entry.status !== 'done');
+        endReason = pending ? 'pending_tasks' : assistantMsg.content.trim() ? 'response' : 'empty_response';
+        sendEvent('step_finished', { step: stepsUsed, status: endReason === 'empty_response' ? 'incomplete' : 'done' });
+        break;
+      }
 
       llmMessages.push({
         role: 'assistant',
@@ -405,6 +415,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
               messageId: assistantMsg.id,
               readOnlyMode: Boolean(mode.readOnly),
               onSteps: (steps) => {
+                turnChecklist = steps;
                 updateConversation(convId, (c) => ({ ...c, steps }));
                 sendEvent('steps_update', { steps });
               },
@@ -487,6 +498,7 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
         });
 
         sendEvent('tool_result', { messageId: assistantMsg.id, toolCall: callRecord });
+        if (callRecord.status !== 'done') stepFailed = true;
 
         await runLifecycleHooks(
           'post_tool_use',
@@ -505,16 +517,36 @@ export async function runAgentTurn({ convId, userMessage, sendEvent }) {
           content: JSON.stringify(callRecord.result),
         });
       }
+      if (controller.signal.aborted) break;
+      sendEvent('step_finished', { step: stepsUsed, status: stepFailed ? 'error' : 'done' });
     }
 
-    sendEvent('done', { conversation: getConversation(convId) });
+    if (controller.signal.aborted) {
+      sendEvent('stopped', { reason: 'Cancelled by user', conversation: getConversation(convId) });
+    } else if (endReason === 'response') {
+      sendEvent('done', { reason: endReason, conversation: getConversation(convId) });
+    } else {
+      const pending = (turnChecklist || []).filter((entry) => entry.status !== 'done');
+      const reason = endReason === 'step_limit'
+        ? `The turn reached its ${maxSteps}-step limit before a final response.`
+        : endReason === 'pending_tasks' ? 'The task checklist still has unfinished items.' : 'The model returned no final response.';
+      const remaining = pending.length
+        ? `\n\nRemaining checklist (${pending.length}):\n${pending.slice(0, 8).map((entry) => `- ${entry.title}`).join('\n')}`
+        : '';
+      const message = {
+        id: crypto.randomUUID(), role: 'assistant', content: `**Turn incomplete.** ${reason} Steps used: ${stepsUsed}.${remaining}\n\nReview the recorded tool results and send another message to continue when ready.`,
+        toolCalls: [], createdAt: new Date().toISOString(), provider: settings.provider, model: settings.model, statusNote: true,
+      };
+      updateConversation(convId, (c) => ({ ...c, messages: [...c.messages, message] }));
+      sendEvent('incomplete', { reason: endReason, message: reason, stepsUsed, conversation: getConversation(convId) });
+    }
   } catch (err) {
-    if (err.name === 'AbortError') {
-      sendEvent('stopped', { reason: 'Cancelled by user' });
+    if (controller.signal.aborted || err.name === 'AbortError') {
+      sendEvent('stopped', { reason: 'Cancelled by user', conversation: getConversation(convId) });
     } else {
       sendEvent('error', { message: err.message || 'Agent turn failed' });
     }
   } finally {
-    activeRuns.delete(convId);
+    if (activeRuns.get(convId) === controller) activeRuns.delete(convId);
   }
 }

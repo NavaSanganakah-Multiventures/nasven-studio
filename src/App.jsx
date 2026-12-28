@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiJson, streamChat } from './lib/api.js';
+import { startStep, finishStep, closePendingActivity, settleCompletedTurn, hookActivity } from './lib/activity.js';
 import ChatView, { SLASH_COMMANDS } from './components/ChatView.jsx';
 import AuxPane from './components/AuxPane.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
@@ -232,14 +233,18 @@ export default function App() {
           } else if (event === 'status') {
             const label = `Step ${data.step || ''} · thinking…`.trim();
             setRunStatus(label);
-            pushActivity({ kind: 'status', label, status: 'running' });
+            setActivityLog((prev) => startStep(prev, data.step, (entry) => ({ id: crypto.randomUUID(), ts: Date.now(), ...entry })));
+          } else if (event === 'step_finished') {
+            setActivityLog((prev) => finishStep(prev, data.step, data.status));
           } else if (event === 'thinking') {
             setRunStatus('Thinking…');
           } else if (event === 'assistant_text') {
             setRunStatus('Writing reply…');
           } else if (event === 'stopped') {
             setRunStatus('Stopped');
-            pushActivity({ kind: 'status', label: data.reason || 'Stopped', status: 'info' });
+            setActivityLog((prev) => closePendingActivity(prev, 'stopped'));
+            pushActivity({ kind: 'status', label: data.reason || 'Stopped', status: 'stopped' });
+            if (data.conversation) setActiveConv(data.conversation);
           } else if (event === 'tool_start' || event === 'tool_approval_required') {
             updateActivityForTool(
               data.toolCall,
@@ -304,15 +309,23 @@ export default function App() {
             pushActivity({ kind: 'checkpoint', label: `Checkpoint · ${data.checkpoint.path}`, status: 'done' });
             showToast(`Checkpoint saved: ${data.checkpoint.path}`);
           } else if (event === 'hook_event') {
-            pushActivity({ kind: 'hook', label: `Hook · ${data.hook?.event || data.event || 'event'}`, status: 'info' });
+            pushActivity(hookActivity(data));
             refreshCustomizations();
           } else if (event === 'done' && data.conversation) {
             setRunStatus('');
-            pushActivity({ kind: 'status', label: 'Turn complete', status: 'done' });
+            setActivityLog(settleCompletedTurn);
+            pushActivity({ kind: 'status', label: 'Turn ended · response received', status: 'done' });
+            setActiveConv(data.conversation);
+            refreshConvList();
+          } else if (event === 'incomplete' && data.conversation) {
+            setRunStatus('Turn incomplete');
+            setActivityLog((prev) => closePendingActivity(prev, 'incomplete'));
+            pushActivity({ kind: 'status', label: 'Turn incomplete', status: 'incomplete', detail: data.message });
             setActiveConv(data.conversation);
             refreshConvList();
           } else if (event === 'error') {
             setRunStatus('');
+            setActivityLog((prev) => closePendingActivity(prev, 'error'));
             pushActivity({ kind: 'status', label: data.message || 'Error', status: 'error' });
             showToast(data.message || 'Error during turn');
           }
@@ -320,12 +333,14 @@ export default function App() {
         controller.signal
       );
     } catch (err) {
+      setActivityLog((prev) => closePendingActivity(prev, err.name === 'AbortError' ? 'stopped' : 'error'));
       if (err.name !== 'AbortError') {
         showToast(err.message);
       }
     } finally {
+      setActivityLog((prev) => closePendingActivity(prev, 'incomplete'));
       setIsRunning(false);
-      setRunStatus((prev) => (prev === 'Stopped' ? prev : ''));
+      setRunStatus((prev) => (['Stopped', 'Turn incomplete'].includes(prev) ? prev : ''));
       abortRef.current = null;
     }
   };
