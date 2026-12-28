@@ -290,9 +290,11 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
           <div className="studio-overview">
             <section className="overview-card" aria-label="Mission overview">
               <div className="overview-card-header"><ListChecks size={17} /><strong>Mission progress</strong><span>{summary.done}/{summary.total}</span></div>
-              <div className="mission-progress" role="progressbar" aria-label="Mission steps completed" aria-valuenow={summary.done} aria-valuemax={Math.max(summary.total, 1)}>
-                <div style={{ width: `${summary.total ? Math.round(summary.done / summary.total * 100) : 0}%` }} />
-              </div>
+              {summary.total > 0 && (
+                <div className="mission-progress" role="progressbar" aria-label="Mission steps completed" aria-valuenow={summary.done} aria-valuemax={summary.total}>
+                  <div style={{ width: `${Math.round(summary.done / summary.total * 100)}%` }} />
+                </div>
+              )}
               <p>{summary.total ? `${summary.total - summary.done} checklist items remaining` : 'A checklist appears when the agent records a plan.'}</p>
               <button type="button" className="overview-link" onClick={() => openOverviewTab('tasks')}>View mission <ChevronRight size={15} /></button>
             </section>

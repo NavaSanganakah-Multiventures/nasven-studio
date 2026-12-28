@@ -76,6 +76,17 @@ export default function App() {
   const [runStatus, setRunStatus] = useState('');
   const abortRef = useRef(null);
   const sidebarToggleRef = useRef(null);
+  const sidebarCloseRef = useRef(null);
+  const conversationSearchRef = useRef(null);
+  const previousSidebarOpen = useRef(sidebarOpen);
+
+  useEffect(() => {
+    if (previousSidebarOpen.current === sidebarOpen) return;
+    previousSidebarOpen.current = sidebarOpen;
+    if (!window.matchMedia('(max-width: 720px)').matches) return;
+    const target = sidebarOpen ? sidebarCloseRef.current : sidebarToggleRef.current;
+    target?.focus();
+  }, [sidebarOpen]);
 
   const pushActivity = useCallback((entry) => {
     setActivityLog((prev) => [...prev.slice(-199), { id: crypto.randomUUID(), ts: Date.now(), ...entry }]);
@@ -199,7 +210,10 @@ export default function App() {
 
   const handleDeleteConversation = async (e, id) => {
     e.stopPropagation();
+    const deleteButton = e.currentTarget;
     await apiJson(`/api/conversations/${id}`, { method: 'DELETE' });
+    // Keep keyboard focus in the conversation list when its button disappears.
+    if (document.activeElement === deleteButton) conversationSearchRef.current?.focus();
     const list = await refreshConvList();
     if (activeConv?.id === id) {
       if (list.length > 0) {
@@ -505,7 +519,7 @@ export default function App() {
             <div className="brand-name">{brand.appName}</div>
             <div className="brand-tagline">{brand.tagline}</div>
           </div>
-          <button type="button" className="icon-btn sidebar-close" aria-label="Close sidebar" title="Close sidebar" onClick={() => { setSidebarOpen(false); sidebarToggleRef.current?.focus(); }}><PanelLeftClose size={16} /></button>
+          <button type="button" className="icon-btn sidebar-close" ref={sidebarCloseRef} aria-label="Close sidebar" title="Close sidebar" onClick={() => setSidebarOpen(false)}><PanelLeftClose size={16} /></button>
         </div>
 
         <div className="workspace-identity" title={workspacePath}>
@@ -527,12 +541,12 @@ export default function App() {
 
         <div className="sidebar-section-label">
           <span>Conversations</span>
-          <span aria-live="polite" aria-atomic="true">{conversationQuery.trim() ? `${visibleConversations.length} of ${convList.length}` : convList.length}</span>
+          <span aria-live="polite" aria-atomic="true">{conversationQuery.trim() ? `${visibleConversations.length} of ${convList.length} conversations` : `${convList.length} ${convList.length === 1 ? 'conversation' : 'conversations'}`}</span>
         </div>
 
         <label className="conversation-search">
           <Search size={14} aria-hidden="true" />
-          <input aria-label="Search conversations" placeholder="Find a conversation" value={conversationQuery} onChange={(e) => setConversationQuery(e.target.value)} />
+          <input ref={conversationSearchRef} aria-label="Search conversations" placeholder="Find a conversation" value={conversationQuery} onChange={(e) => setConversationQuery(e.target.value)} />
         </label>
         <div className="conv-list">
           {visibleConversations.length === 0 && <p className="conversation-empty">{conversationQuery.trim() ? 'No matching conversations' : 'No conversations yet'}</p>}
