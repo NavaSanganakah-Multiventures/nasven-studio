@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { runExternalAgentTurn, stopExternalAgent } from './acpClient.js';
 import { discoverAll, runLifecycleHooks } from './customizations.js';
 import { callLLM } from './llm.js';
-import { createRoutingState } from './routing.js';
+import { canFallback, createRoutingState, ProviderHttpError } from './routing.js';
 import { getAllConnectedMcpTools } from './mcpClient.js';
 import { getMode } from './modes.js';
 import { formatRepoContextForPrompt } from './repoContext.js';
@@ -40,7 +40,7 @@ export function stopRun(convId) {
   const controller = activeRuns.get(convId);
   if (!controller) return false;
   controller.abort();
-  activeRuns.delete(convId);
+  // Keep the controller registered while an in-flight tool settles.
   return true;
 }
 
@@ -138,6 +138,7 @@ function buildConversationMessagesForLLM(conv) {
 }
 
 function waitForApproval(approvalId, signal) {
+  if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
     const onAbort = () => {
       pendingApprovals.delete(approvalId);
@@ -155,9 +156,13 @@ function waitForApproval(approvalId, signal) {
 
 export async function runAgentTurn(input) {
   if (!getWorkspaceConversation(input.convId)) throw new Error('Open the conversation in its own workspace before running the agent.');
+  if (hasActiveAgentTurns()) throw new Error('Wait for the current agent turn to finish or stop.');
   settlingTurns++;
   try { return await runAgentTurnInternal(input); }
-  finally { settlingTurns--; }
+  finally {
+    activeRuns.delete(input.convId);
+    settlingTurns--;
+  }
 }
 
 export function getContinuation(conversation, messageId) {
@@ -176,7 +181,6 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent, continuati
     throw new Error('This incomplete turn is no longer available to continue with the built-in agent.');
   }
 
-  stopRun(convId);
   const controller = new AbortController();
   activeRuns.set(convId, controller);
 
@@ -415,6 +419,8 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent, continuati
           sendEvent('hook_event', evt);
         });
 
+        if (controller.signal.aborted) break;
+
         const needsApproval =
           !skipped && !mode.readOnly && settings.permissionMode === 'ask' && APPROVAL_REQUIRED_TOOLS.has(tc.name);
 
@@ -607,7 +613,22 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent, continuati
     if (controller.signal.aborted || err.name === 'AbortError') {
       sendEvent('stopped', { reason: 'Cancelled by user', conversation: getConversation(convId) });
     } else {
-      sendEvent('error', { message: err.message || 'Agent turn failed' });
+      // The final unsuccessful request may follow successful tools. Preserve a
+      // durable note and the turn checklist instead of losing it in a toast.
+      // Retryable availability failures can be resumed only by an explicit user click.
+      const providerError = err instanceof ProviderHttpError;
+      const reason = providerError ? err.message : 'Agent turn failed before a final response.';
+      const allowed = canFallback(err, controller.signal);
+      const nextAction = allowed
+        ? 'Check provider availability, quota and settings before choosing Continue task. No request is sent automatically.'
+        : 'Check provider settings and the Activity log before starting another task.';
+      const message = {
+        id: crypto.randomUUID(), role: 'assistant', content: `**Turn incomplete.** ${reason} Steps used: ${stepsUsed}.\n\n${nextAction}`,
+        toolCalls: [], createdAt: new Date().toISOString(), provider: settings.provider, model: settings.model, statusNote: true,
+        continuation: { allowed, reason: 'provider_error', checklist: Array.isArray(turnChecklist) ? structuredClone(turnChecklist) : null },
+      };
+      updateConversation(convId, c => ({ ...c, messages: [...c.messages, message] }));
+      sendEvent('error', { message: reason, conversation: getConversation(convId) });
     }
   } finally {
     if (activeRuns.get(convId) === controller) activeRuns.delete(convId);
