@@ -1,3 +1,4 @@
+import { catalog } from './pluginTools.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -293,6 +294,7 @@ export function discoverAll() {
         enabled,
         source: root.label,
         path: pDir,
+        tools: catalog.filter(t => Array.isArray(manifest.tools) && manifest.tools.includes(t.id)).map(t => t.id),
         skills: bundledSkills,
         rules: bundledRules,
         hooksCount: bundledHooks,
@@ -332,6 +334,7 @@ export function discoverAll() {
 
   return {
     roots,
+    toolCatalog: catalog,
     plugins,
     skills: Array.from(skillsMap.values()),
     rules: Array.from(rulesMap.values()),
@@ -408,15 +411,18 @@ export function deleteSkillFile(skillPath) {
   return { deleted: true };
 }
 
-export function createPlugin({ name, description, author, skillName, skillDescription, skillInstructions, ruleContent }) {
+export function createPlugin({ tools = [], name, description, author, skillName, skillDescription, skillInstructions, ruleContent }) {
   const safe = String(name || '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '-');
   if (!safe) throw new Error('Valid plugin name is required');
   const pDir = path.join(EXTENSIONS_DIR, 'plugins', safe);
+  if (!Array.isArray(tools) || tools.some(id => !catalog.some(t => t.id === id))) throw new Error('Invalid plugin tools');
+  if (fs.existsSync(pDir)) throw new Error('Choose a new plugin name');
   fs.mkdirSync(pDir, { recursive: true });
   const manifest = {
+    tools: [...new Set(tools)],
     name: safe,
     version: '1.0.0',
     description: description || 'Custom modular plugin bundle',

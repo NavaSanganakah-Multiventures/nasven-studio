@@ -1,3 +1,4 @@
+import VoiceBar from './VoiceBar.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -155,6 +156,9 @@ function ThinkingBlock({ thinking }) {
 }
 
 export default function ChatView({
+  voiceReport,
+  cloudRuntime,
+  pluginTools = [],
   brand,
   settings,
   modes = [],
@@ -236,31 +240,14 @@ export default function ChatView({
         );
 
   const starterPrompts = [
-    {
-      icon: <FolderSearch size={14} color="var(--accent)" />,
-      title: 'List workspace files',
-      sub: 'Scan active workspace with live task steps',
-    },
-    {
-      icon: <Puzzle size={14} color="var(--accent)" />,
-      title: 'Show plugins, skills, and MCP',
-      sub: 'See progressive SKILL.md disclosure in action',
-    },
-    {
-      icon: <Layers size={14} color="var(--accent)" />,
-      title: 'Create an HTML preview artifact',
-      sub: 'Render live HTML inside the right Artifacts panel',
-    },
-    {
-      icon: <Cpu size={14} color="var(--accent)" />,
-      title: 'Spawn a subagent to audit workspace',
-      sub: 'Delegate a focused subtask to a specialist agent',
-    },
-    {
-      icon: <Sparkles size={14} color="var(--accent)" />,
-      title: 'Plan a feature before coding',
-      sub: 'Use update_steps to draft a reviewable plan first',
-    },
+    { icon: <Layers size={14}/>, mode: 'plan', title: 'Plan a feature', sub: 'Map dependencies and acceptance criteria',
+      prompt: 'Inspect the project, trace affected files and propose a plan with tests. Do not edit yet. Feature: ' },
+    { icon: <Cpu size={14}/>, mode: 'code', title: 'Implement a change', sub: 'Edit, test and report the diff',
+      prompt: 'Inspect the relevant code, implement a focused change, run targeted tests and report changes and outstanding checks. Task: ' },
+    { icon: <FolderSearch size={14}/>, mode: 'debug', title: 'Fix a bug', sub: 'Reproduce, isolate and add a regression test',
+      prompt: 'Reproduce this failure, identify the cause, make a minimal fix and add a regression test. Failure: ' },
+    { icon: <Sparkles size={14}/>, mode: 'review', title: 'Review changes', sub: 'Read-only review with file references',
+      prompt: 'Review the current diff for regressions and missing tests. Rank findings with file and line references. Do not edit.' },
   ];
 
   const activeAgentLabel =
@@ -324,8 +311,8 @@ export default function ChatView({
                   <button
                     key={p.title}
                     type="button"
-                    className="prompt-card"
-                    onClick={() => { setInput(p.title); setShowSlash(false); setMentionQuery(null); inputRef.current?.focus(); }}
+                    className="prompt-card" disabled={isRunning || !modes.some(m => m.id === p.mode)}
+                    onClick={() => { if (!input.trim()) setInput(p.prompt); onModeChange?.(p.mode); setShowSlash(false); setMentionQuery(null); inputRef.current?.focus(); }}
                   >
                     <strong>
                       {p.icon} {p.title}
@@ -419,6 +406,23 @@ export default function ChatView({
           )}
 
           <form className="composer-box" onSubmit={handleSubmit}>
+            <div className="task-context">
+              <span>{cloudRuntime ? 'Private cloud' : 'Workspace'}</span>
+              <span>{activeAgentLabel}</span>
+              {(!settings.activeAgent || settings.activeAgent === 'builtin') && <details>
+                <summary><Puzzle size={12}/> {pluginTools.length} plugin tools</summary>
+                <div className="plugin-tools">
+                  {pluginTools.map(id => <button key={id} type="button" className="pill pill-btn"
+                    disabled={isRunning} onClick={() => { setInput(old => old + ' Use plugin_' + id + (id === 'impact_scan' ? ': ' : ' ')); inputRef.current?.focus(); }}>
+                    {id.replaceAll('_',' ')}
+                  </button>)}
+                  <button type="button" className="pill pill-btn" onClick={() => onSlashNavigate('/plugins')}>Manage plugins</button>
+                </div>
+              </details>}
+            </div>
+            <VoiceBar key={JSON.stringify([conversation?.id, settings.activeAgent, settings.activeMode])}
+              agent={settings.activeAgent || 'builtin'} busy={isRunning || !conversation}
+              input={input} setInput={setInput} submit={onSend} report={voiceReport} skills={skills} />
             <textarea
               ref={inputRef}
               id="chat-composer-input"

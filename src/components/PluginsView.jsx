@@ -14,7 +14,7 @@ export default function PluginsView({ customizations, onRefresh, onToast }) {
     skillName: '',
     skillDescription: '',
     skillInstructions: '',
-    ruleContent: '',
+    ruleContent: '', tools: [],
   });
 
   const plugins = customizations?.plugins || [];
@@ -81,7 +81,7 @@ export default function PluginsView({ customizations, onRefresh, onToast }) {
         skillName: '',
         skillDescription: '',
         skillInstructions: '',
-        ruleContent: '',
+        ruleContent: '', tools: [],
       });
       setShowCreate(false);
       await onRefresh();
@@ -222,6 +222,17 @@ export default function PluginsView({ customizations, onRefresh, onToast }) {
                 />
               </div>
               <div className="field full">
+                <strong>Agent tools · read only</strong>
+                {(customizations.toolCatalog || []).map(t => (
+                  <label key={t.id} className="tool-choice">
+                    <input type="checkbox" checked={form.tools.includes(t.id)}
+                      onChange={e => setForm({ ...form, tools: e.target.checked
+                        ? [...form.tools, t.id] : form.tools.filter(id => id !== t.id) })} />
+                    <span><code>{t.name}</code> · {t.description}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="field full">
                 <label>Bundled Rule (optional Markdown)</label>
                 <textarea
                   className="textarea"
@@ -257,6 +268,8 @@ export default function PluginsView({ customizations, onRefresh, onToast }) {
                 </label>
               </div>
               <p>{p.description || 'Custom plugin bundle'}</p>
+              {!!p.tools?.length && <div className="plugin-tools">{p.tools.map(id =>
+                <code className="pill" key={id}>plugin_{id}</code>)}</div>}
               <div className="row-gap">
                 <span className="pill">
                   <BookOpen size={11} /> {p.skills.length} skills

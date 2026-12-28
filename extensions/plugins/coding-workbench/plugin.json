@@ -1,0 +1,6 @@
+{
+  "name": "coding-workbench",
+  "version": "1.0.0",
+  "description": "Map code, trace references, find tests and review changes in local or cloud workspaces.",
+  "tools": ["project_map", "impact_scan", "test_map", "change_report", "runtime_info"]
+}

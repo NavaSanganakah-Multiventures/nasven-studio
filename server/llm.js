@@ -404,7 +404,7 @@ async function callOllama({ settings, systemPrompt, messages, tools, signal }) {
 }
 
 /* -------------------- BUILT-IN LOCAL DEMO AGENT -------------------- */
-function callDemoAgent({ messages }) {
+function callDemoAgent({ messages, tools = [] }) {
   // Find latest user message and how many tool turns happened after it
   let lastUserIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -420,6 +420,18 @@ function callDemoAgent({ messages }) {
 
   const discovered = discoverAll();
   const mcpTools = getAllConnectedMcpTools();
+
+  const requested = userText.match(/\b(plugin_[a-z_]+)\b/i)?.[1].toLowerCase();
+  if (requested) {
+    if (!tools.some(t => t.name === requested)) return { text: 'This plugin tool is unavailable. Check Plugins.', toolCalls: [] };
+    const query = userText.match(/plugin_impact_scan\s*:\s*([^\n]+)/i)?.[1]?.trim();
+    if (requested === 'plugin_impact_scan' && !query) {
+      return { text: 'Specify a search term, for example plugin_impact_scan: render', toolCalls: [] };
+    }
+    if (!step) return { text: '', toolCalls: [{ id: 'demo_' + requested, name: requested, args: query ? { query } : {} }] };
+    const result = toolsAfter.find(t => t.name === requested);
+    return { text: result ? '### ' + requested + '\n\n```json\n' + result.content + '\n```' : 'No result received.', toolCalls: [] };
+  }
 
   // Case 0: Explicit @skill-name invocation (progressive disclosure!)
   const mentionMatch = userText.match(/@([a-z0-9_-]+)/i);
