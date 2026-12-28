@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Eye, Moon, Palette, PlugZap, RefreshCw, Save, Server, Sparkles, Sun } from 'lucide-react';
 import { apiJson } from '../lib/api.js';
+import { createRequestEpoch } from '../lib/request-epoch.js';
 
 const ACCENT_SWATCHES = ['#d97706', '#c9a227', '#f0b429', '#b45309', '#2ea08f', '#7c3aed', '#0ea5e9'];
 
@@ -14,15 +15,22 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
   const [liveModels, setLiveModels] = useState([]);
   const [testMsg, setTestMsg] = useState(null);
   const [testing, setTesting] = useState(false);
+  const testEpoch = useRef(null);
+  if (testEpoch.current === null) testEpoch.current = createRequestEpoch();
   const [promptPreview, setPromptPreview] = useState('');
   const [showPrompt, setShowPrompt] = useState(false);
 
   useEffect(() => setBrandForm(brand), [brand]);
   useEffect(() => {
+    testEpoch.current.invalidate();
+    setTesting(false);
+    setTestMsg(null);
+    setLiveModels([]);
     setCfg(settings);
     setFallbackError(settings.fallbackRoutesInvalid ? 'Stored fallback configuration is invalid and was disabled. Re-enter routes to enable it.' : '');
     setFallbackText((settings.fallbackRoutes || []).map(r => r.provider + ':' + r.model).join('\n'));
   }, [settings]);
+  useEffect(() => () => testEpoch.current.invalidate(), []);
 
   useEffect(() => {
     apiJson('/api/providers')
@@ -104,7 +112,15 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
     }
   };
 
+  const invalidateProviderTest = ({ clearModels = true } = {}) => {
+    testEpoch.current.invalidate();
+    setTesting(false);
+    setTestMsg(null);
+    if (clearModels) setLiveModels([]);
+  };
+
   const handleTestProvider = async () => {
+    const request = testEpoch.current.begin();
     setTesting(true);
     setTestMsg(null);
     try {
@@ -119,15 +135,17 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
           apiKey: slot ? keyInputs[slot] || '' : '',
         }),
       });
+      if (!testEpoch.current.isCurrent(request)) return;
       setTestMsg(res);
-      if (Array.isArray(res.models) && res.models.length > 0) {
-        setLiveModels(res.models);
-      }
+      setLiveModels(Array.isArray(res.models) ? res.models : []);
       onToast?.(res.ok ? res.message || 'Connected!' : `Test failed: ${res.message}`);
     } catch (err) {
-      setTestMsg({ ok: false, message: err.message });
+      if (testEpoch.current.isCurrent(request)) {
+        setTestMsg({ ok: false, message: err.message });
+        setLiveModels([]);
+      }
     } finally {
-      setTesting(false);
+      if (testEpoch.current.isCurrent(request)) setTesting(false);
     }
   };
 
@@ -318,8 +336,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 onChange={(e) => {
                   const nextId = e.target.value;
                   const found = presets.find((p) => p.id === nextId);
-                  setLiveModels([]);
-                  setTestMsg(null);
+                  invalidateProviderTest();
                   setCfg({
                     ...cfg,
                     provider: nextId,
@@ -344,7 +361,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 className="input mono"
                 list="model-suggestions"
                 value={cfg.model || ''}
-                onChange={(e) => setCfg({ ...cfg, model: e.target.value })}
+                onChange={(e) => { invalidateProviderTest({ clearModels: false }); setCfg({ ...cfg, model: e.target.value }); }}
               />
               <datalist id="model-suggestions">
                 {modelSuggestions.map((m) => (
@@ -368,7 +385,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                   className="input mono"
                   placeholder="Stored locally on server only (never returned to browser)"
                   value={keyInputs[keySlot] || ''}
-                  onChange={(e) => setKeyInputs({ ...keyInputs, [keySlot]: e.target.value })}
+                  onChange={(e) => { invalidateProviderTest(); setKeyInputs({ ...keyInputs, [keySlot]: e.target.value }); }}
                 />
               </div>
             )}
@@ -380,7 +397,8 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                   className="input mono"
                   placeholder={cfg.provider === 'cloudflare' ? 'https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat' : activePreset.defaultBaseUrl || 'https://api.example.com/v1'}
                   value={cfg.providerBaseUrls?.[cfg.provider] ?? (cfg.provider === 'custom' ? cfg.baseUrl || '' : activePreset.defaultBaseUrl || '')}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    invalidateProviderTest();
                     setCfg({
                       ...cfg,
                       providerBaseUrls: {
@@ -388,8 +406,8 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                         [cfg.provider]: e.target.value,
                       },
                       ...(cfg.provider === 'custom' ? { baseUrl: e.target.value } : {}),
-                    })
-                  }
+                    });
+                  }}
                 />
               </div>
             )}
@@ -400,7 +418,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
                 <input
                   className="input mono"
                   value={cfg.ollamaUrl || 'http://localhost:11434'}
-                  onChange={(e) => setCfg({ ...cfg, ollamaUrl: e.target.value })}
+                  onChange={(e) => { invalidateProviderTest(); setCfg({ ...cfg, ollamaUrl: e.target.value }); }}
                 />
               </div>
             )}

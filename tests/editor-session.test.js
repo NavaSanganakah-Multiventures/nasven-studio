@@ -131,3 +131,13 @@ test('exclusive operation cannot start during an existing save or read', () => {
   session.finishSave(save, true);
   assert.ok(session.beginExclusive());
 });
+
+test('save is blocked during an outstanding file read and allowed after it settles', () => {
+  const session = createEditorSession();
+  load(session, 'a.js', 'original');
+  session.edit('draft');
+  const read = session.beginOpen('b.js', () => true);
+  assert.equal(session.beginSave(), null);
+  session.failOpen(read);
+  assert.deepEqual(session.beginSave(), { path: 'a.js', content: 'draft' });
+});

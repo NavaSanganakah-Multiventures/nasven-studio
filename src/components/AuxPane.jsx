@@ -136,7 +136,11 @@ export default function AuxPane({ conversation, editorSession, editorBlocked = f
   };
 
   const saveFile = async () => {
-    if (editorBlocked) return;
+    const current = editorSession.getSnapshot();
+    if (editorBlocked || current.locked || current.loading || current.saving) {
+      onToast?.('Wait for the current editor operation.');
+      return;
+    }
     const ticket = editorSession.beginSave();
     if (!ticket) return;
     try {
