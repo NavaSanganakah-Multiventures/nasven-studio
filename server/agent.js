@@ -4,6 +4,7 @@ import { discoverAll, runLifecycleHooks } from './customizations.js';
 import { callLLM } from './llm.js';
 import { getAllConnectedMcpTools } from './mcpClient.js';
 import { getMode } from './modes.js';
+import { formatRepoContextForPrompt } from './repoContext.js';
 import {
   getBrand,
   getConversation,
@@ -52,7 +53,9 @@ export function buildSystemPrompt() {
 
   const sections = [
     persona,
+    `## Coding Discipline\n- Inspect files with \`find_files\`, \`search_files\`, \`get_file_outline\`, and \`read_file\` before editing.\n- Prefer surgical \`replace_in_file\` / \`multi_replace_in_file\` edits over rewriting whole files.\n- Use \`update_steps\` for multi-step tasks and \`manage_task\` for long-running servers/watchers.\n- Verify changes with \`get_diff\` and test/build commands before summarizing.\n- Use \`list_skills\` and \`lookup_skill\` to load relevant \`SKILL.md\` workflows on demand.`,
     `## Active Mode: ${mode.name} (${mode.readOnly ? 'Read-Only' : 'Read/Write'})\n${mode.instructions}`,
+    formatRepoContextForPrompt(),
     `## Environment\n- Brand Name: ${brand.appName}\n- Active Workspace: ${wsDir}\n- Custom Config Dir: ${brand.configDirName || '.nasven'}`,
   ];
 

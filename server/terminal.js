@@ -1,0 +1,212 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { exec, spawn } from 'node:child_process';
+import { resolveWorkspaceDir } from './store.js';
+
+// Persistent interactive shell cwd (resets if workspace changes)
+let trackedWorkspaceRoot = '';
+let trackedCwd = '';
+
+// Active & recent background tasks
+const tasks = new Map();
+
+function ensureCwd() {
+  const ws = resolveWorkspaceDir();
+  if (trackedWorkspaceRoot !== ws || !trackedCwd || !fs.existsSync(trackedCwd)) {
+    trackedWorkspaceRoot = ws;
+    trackedCwd = ws;
+  }
+  return { ws, cwd: trackedCwd };
+}
+
+function getShell() {
+  return process.platform === 'win32'
+    ? process.env.ComSpec || 'cmd.exe'
+    : process.env.SHELL || '/bin/bash';
+}
+
+function isInsideWorkspace(targetPath, ws) {
+  const absTarget = path.resolve(targetPath);
+  const absWs = path.resolve(ws);
+  const cmpT = process.platform === 'win32' ? absTarget.toLowerCase() : absTarget;
+  const cmpW = process.platform === 'win32' ? absWs.toLowerCase() : absWs;
+  return cmpT === cmpW || cmpT.startsWith(cmpW + path.sep);
+}
+
+/**
+ * Run a shell command in the persistent terminal session (supports `cd` tracking safely within workspace).
+ */
+export function runPersistentCommand(command, { timeoutMs = 20000, useTrackedCwd = true } = {}) {
+  const { ws, cwd } = ensureCwd();
+  const trimmed = String(command || '').trim();
+  const start = Date.now();
+
+  if (!trimmed) {
+    return Promise.resolve({ command: '', cwd, exitCode: 0, stdout: '', stderr: '', durationMs: 0 });
+  }
+
+  // Handle pure `cd <dir>` cleanly across Windows, macOS, and Linux
+  const cdMatch = trimmed.match(/^cd(?:\s+["']?([^"']+?)["']?)?$/i);
+  if (useTrackedCwd && cdMatch) {
+    const rawTarget = (cdMatch[1] || '').trim();
+    const nextDir = !rawTarget || rawTarget === '~' ? ws : path.resolve(cwd, rawTarget);
+    if (!fs.existsSync(nextDir) || !fs.statSync(nextDir).isDirectory()) {
+      return Promise.resolve({
+        command: trimmed,
+        cwd,
+        exitCode: 1,
+        stdout: '',
+        stderr: `Directory not found: ${rawTarget}`,
+        durationMs: Date.now() - start,
+      });
+    }
+    if (!isInsideWorkspace(nextDir, ws)) {
+      return Promise.resolve({
+        command: trimmed,
+        cwd,
+        exitCode: 1,
+        stdout: '',
+        stderr: `Blocked: cannot cd outside active workspace (${ws})`,
+        durationMs: Date.now() - start,
+      });
+    }
+    trackedCwd = nextDir;
+    return Promise.resolve({
+      command: trimmed,
+      cwd: trackedCwd,
+      exitCode: 0,
+      stdout: trackedCwd,
+      stderr: '',
+      durationMs: Date.now() - start,
+    });
+  }
+
+  const runCwd = useTrackedCwd ? cwd : ws;
+  return new Promise((resolve) => {
+    exec(
+      trimmed,
+      {
+        cwd: runCwd,
+        shell: getShell(),
+        timeout: timeoutMs,
+        maxBuffer: 2 * 1024 * 1024,
+        windowsHide: true,
+      },
+      (err, stdout, stderr) => {
+        resolve({
+          command: trimmed,
+          cwd: runCwd,
+          exitCode: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+          stdout: String(stdout || '').slice(0, 12000),
+          stderr: String(stderr || '').slice(0, 6000),
+          durationMs: Date.now() - start,
+        });
+      }
+    );
+  });
+}
+
+export function getShellState() {
+  const { ws, cwd } = ensureCwd();
+  return { workspace: ws, cwd, platform: process.platform };
+}
+
+export function startBackgroundTask(command, label = '') {
+  const { cwd } = ensureCwd();
+  const cmd = String(command || '').trim();
+  if (!cmd) throw new Error('Command is required');
+
+  const id = crypto.randomUUID().slice(0, 8);
+  const child = spawn(cmd, {
+    cwd,
+    shell: getShell(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  const entry = {
+    id,
+    label: label || cmd.slice(0, 48),
+    command: cmd,
+    cwd,
+    pid: child.pid || null,
+    status: 'running',
+    exitCode: null,
+    output: '',
+    startedAt: new Date().toISOString(),
+    endedAt: null,
+    _child: child,
+  };
+
+  const appendOut = (chunk) => {
+    entry.output = (entry.output + chunk.toString('utf8')).slice(-24000);
+  };
+  child.stdout?.on('data', appendOut);
+  child.stderr?.on('data', appendOut);
+
+  child.on('error', (err) => {
+    entry.status = 'failed';
+    entry.exitCode = 1;
+    entry.endedAt = new Date().toISOString();
+    appendOut(`\n[error] ${err.message}\n`);
+  });
+
+  child.on('exit', (code) => {
+    if (entry.status === 'running') {
+      entry.status = code === 0 ? 'completed' : 'failed';
+    }
+    entry.exitCode = code ?? 0;
+    entry.endedAt = new Date().toISOString();
+  });
+
+  tasks.set(id, entry);
+  // Keep at most 25 tasks in memory (remove oldest finished)
+  if (tasks.size > 25) {
+    for (const [k, v] of tasks.entries()) {
+      if (v.status !== 'running') {
+        tasks.delete(k);
+        if (tasks.size <= 25) break;
+      }
+    }
+  }
+
+  return serializeTask(entry);
+}
+
+function serializeTask(entry) {
+  const { _child, ...pub } = entry;
+  return pub;
+}
+
+export function listBackgroundTasks() {
+  return Array.from(tasks.values())
+    .sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt))
+    .map(serializeTask);
+}
+
+export function getBackgroundTask(id) {
+  const found = tasks.get(id);
+  return found ? serializeTask(found) : null;
+}
+
+export function killBackgroundTask(id) {
+  const entry = tasks.get(id);
+  if (!entry) return null;
+  if (entry.status === 'running' && entry._child) {
+    entry.status = 'stopped';
+    entry.endedAt = new Date().toISOString();
+    try {
+      entry._child.kill();
+    } catch {
+      // ignore
+    }
+  }
+  return serializeTask(entry);
+}
+
+export function killAllBackgroundTasks() {
+  for (const id of tasks.keys()) {
+    killBackgroundTask(id);
+  }
+}

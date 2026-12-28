@@ -64,7 +64,22 @@ import {
   saveSettings,
   updateConversation,
 } from './store.js';
-import { getWorkspaceGitDiff, listWorkspaceFiles, runShellInWorkspace } from './tools.js';
+import { collectRepoContext } from './repoContext.js';
+import {
+  getBackgroundTask,
+  getShellState,
+  killAllBackgroundTasks,
+  killBackgroundTask,
+  listBackgroundTasks,
+  startBackgroundTask,
+} from './terminal.js';
+import {
+  getWorkspaceGitDiff,
+  listWorkspaceFiles,
+  readWorkspaceFileRaw,
+  runShellInWorkspace,
+  writeWorkspaceFileRaw,
+} from './tools.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 4100);
@@ -215,11 +230,65 @@ app.get('/api/workspace/diff', async (_req, res) => {
   res.json(diff);
 });
 
+app.get('/api/workspace/context', (_req, res) => {
+  try {
+    res.json(collectRepoContext());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/workspace/file', (req, res) => {
+  try {
+    res.json(readWorkspaceFileRaw(String(req.query?.path || '')));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put('/api/workspace/file', (req, res) => {
+  try {
+    res.json(writeWorkspaceFileRaw(String(req.body?.path || ''), req.body?.content ?? ''));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/workspace/terminal/state', (_req, res) => {
+  res.json(getShellState());
+});
+
 app.post('/api/workspace/terminal', async (req, res) => {
   const command = String(req.body?.command || '').trim();
   if (!command) return res.status(400).json({ error: 'Command is required' });
   const result = await runShellInWorkspace(command);
   res.json(result);
+});
+
+/* ---------------- BACKGROUND TASKS ---------------- */
+app.get('/api/tasks', (_req, res) => {
+  res.json({ tasks: listBackgroundTasks() });
+});
+
+app.post('/api/tasks', (req, res) => {
+  try {
+    const task = startBackgroundTask(req.body?.command, req.body?.label);
+    res.status(201).json({ task });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/tasks/:id', (req, res) => {
+  const task = getBackgroundTask(req.params.id);
+  if (!task) return res.status(404).json({ error: 'Task not found' });
+  res.json({ task });
+});
+
+app.post('/api/tasks/:id/kill', (req, res) => {
+  const task = killBackgroundTask(req.params.id);
+  if (!task) return res.status(404).json({ error: 'Task not found' });
+  res.json({ task });
 });
 
 /* ---------------- CUSTOMIZATIONS: PLUGINS, SKILLS, RULES, HOOKS ---------------- */
@@ -500,6 +569,7 @@ export function startServer({ port = PORT, host = '127.0.0.1' } = {}) {
 
 export function stopAllServices() {
   disconnectAllMcpServers();
+  killAllBackgroundTasks();
 }
 
 // Start automatically only when invoked directly via `node server/index.js`

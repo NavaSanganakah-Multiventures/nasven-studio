@@ -11,21 +11,39 @@ import {
   Layers,
   ListChecks,
   Loader2,
+  Play,
   RefreshCw,
+  Save,
+  Square,
   Terminal,
   XCircle,
 } from 'lucide-react';
 import { apiJson } from '../lib/api.js';
 import { renderSafeMarkdown } from '../lib/markdown.js';
+import DiffViewer from './DiffViewer.jsx';
 
 export default function AuxPane({ conversation, activeTab, setActiveTab, onToast, mobileOpen }) {
   const [selectedArtId, setSelectedArtId] = useState(null);
   const [wsFiles, setWsFiles] = useState({ workspace: '', files: [] });
   const [diffInfo, setDiffInfo] = useState({ isGitRepo: false, status: [], diff: '' });
   const [checkpoints, setCheckpoints] = useState([]);
+
+  // Quick Code Viewer / Editor
+  const [openFilePath, setOpenFilePath] = useState('');
+  const [openFileContent, setOpenFileContent] = useState('');
+  const [savingFile, setSavingFile] = useState(false);
+
+  // Persistent Shell + History
+  const [shellCwd, setShellCwd] = useState('');
   const [cmdInput, setCmdInput] = useState('');
+  const [cmdHistory, setCmdHistory] = useState([]);
+  const [historyIdx, setHistoryIdx] = useState(-1);
   const [termLogs, setTermLogs] = useState([]);
   const [termBusy, setTermBusy] = useState(false);
+
+  // Background Tasks
+  const [bgTasks, setBgTasks] = useState([]);
+  const [bgCmd, setBgCmd] = useState('');
 
   const artifacts = conversation?.artifacts || [];
   const subagents = conversation?.subagents || [];
@@ -39,10 +57,7 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
 
   const loadFiles = async () => {
     try {
-      const reqs = [
-        apiJson('/api/workspace/files'),
-        apiJson('/api/workspace/diff'),
-      ];
+      const reqs = [apiJson('/api/workspace/files'), apiJson('/api/workspace/diff')];
       if (conversation?.id) reqs.push(apiJson(`/api/conversations/${conversation.id}/checkpoints`));
       const [f, d, cp] = await Promise.all(reqs);
       setWsFiles(f);
@@ -50,6 +65,64 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
       if (cp) setCheckpoints(cp.checkpoints || []);
     } catch (err) {
       onToast?.(err.message);
+    }
+  };
+
+  const loadShellState = async () => {
+    try {
+      const st = await apiJson('/api/workspace/terminal/state');
+      setShellCwd(st.cwd || st.workspace || '');
+    } catch {
+      // ignore
+    }
+  };
+
+  const loadBgTasks = async () => {
+    try {
+      const data = await apiJson('/api/tasks');
+      setBgTasks(data.tasks || []);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'files') loadFiles();
+    else if (activeTab === 'terminal') loadShellState();
+    else if (activeTab === 'tasks') loadBgTasks();
+  }, [activeTab, conversation?.id]);
+
+  // Poll background tasks gently while Tasks tab is open & something is running
+  useEffect(() => {
+    if (activeTab !== 'tasks' || !bgTasks.some((t) => t.status === 'running')) return undefined;
+    const id = setInterval(loadBgTasks, 2000);
+    return () => clearInterval(id);
+  }, [activeTab, bgTasks]);
+
+  const openFile = async (relPath) => {
+    try {
+      const res = await apiJson(`/api/workspace/file?path=${encodeURIComponent(relPath)}`);
+      setOpenFilePath(res.path);
+      setOpenFileContent(res.content);
+    } catch (err) {
+      onToast?.(err.message);
+    }
+  };
+
+  const saveFile = async () => {
+    if (!openFilePath || savingFile) return;
+    setSavingFile(true);
+    try {
+      const res = await apiJson('/api/workspace/file', {
+        method: 'PUT',
+        body: JSON.stringify({ path: openFilePath, content: openFileContent }),
+      });
+      onToast?.(`Saved ${openFilePath} (+${res.added || 0}/-${res.removed || 0})`);
+      loadFiles();
+    } catch (err) {
+      onToast?.(err.message);
+    } finally {
+      setSavingFile(false);
     }
   };
 
@@ -61,31 +134,72 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
       });
       onToast?.(`Undo: ${res.path} (${res.action})`);
       loadFiles();
+      if (openFilePath === res.path) openFile(res.path).catch(() => setOpenFilePath(''));
     } catch (err) {
       onToast?.(err.message);
     }
   };
 
-  useEffect(() => {
-    if (activeTab === 'files') loadFiles();
-  }, [activeTab, conversation?.id]);
-
-  const runTerminal = async (e) => {
-    e.preventDefault();
-    const cmd = cmdInput.trim();
+  const runTerminal = async (e, overrideCmd) => {
+    e?.preventDefault();
+    const cmd = (overrideCmd ?? cmdInput).trim();
     if (!cmd || termBusy) return;
     setTermBusy(true);
+    setCmdHistory((prev) => [cmd, ...prev.filter((c) => c !== cmd)].slice(0, 40));
+    setHistoryIdx(-1);
     try {
       const res = await apiJson('/api/workspace/terminal', {
         method: 'POST',
         body: JSON.stringify({ command: cmd }),
       });
-      setTermLogs((prev) => [res, ...prev].slice(0, 20));
-      setCmdInput('');
+      if (res.cwd) setShellCwd(res.cwd);
+      setTermLogs((prev) => [res, ...prev].slice(0, 25));
+      if (!overrideCmd) setCmdInput('');
     } catch (err) {
       setTermLogs((prev) => [{ command: cmd, stderr: err.message, exitCode: 1 }, ...prev]);
     } finally {
       setTermBusy(false);
+    }
+  };
+
+  const handleShellKeyDown = (e) => {
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (cmdHistory.length === 0) return;
+      const next = Math.min(cmdHistory.length - 1, historyIdx + 1);
+      setHistoryIdx(next);
+      setCmdInput(cmdHistory[next] || '');
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = Math.max(-1, historyIdx - 1);
+      setHistoryIdx(next);
+      setCmdInput(next === -1 ? '' : cmdHistory[next] || '');
+    }
+  };
+
+  const handleStartBgTask = async (e) => {
+    e.preventDefault();
+    if (!bgCmd.trim()) return;
+    try {
+      await apiJson('/api/tasks', {
+        method: 'POST',
+        body: JSON.stringify({ command: bgCmd.trim() }),
+      });
+      setBgCmd('');
+      await loadBgTasks();
+      onToast?.('Background task started');
+    } catch (err) {
+      onToast?.(err.message);
+    }
+  };
+
+  const handleKillBgTask = async (id) => {
+    try {
+      await apiJson(`/api/tasks/${id}/kill`, { method: 'POST' });
+      await loadBgTasks();
+      onToast?.(`Stopped task ${id}`);
+    } catch (err) {
+      onToast?.(err.message);
     }
   };
 
@@ -215,17 +329,22 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
         {activeTab === 'files' && (
           <>
             <div className="panel-card-head">
-              <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              <span
+                className="mono"
+                style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                title={wsFiles.workspace}
+              >
                 {wsFiles.workspace || 'Workspace'}
               </span>
               <button type="button" className="icon-btn" onClick={loadFiles} title="Refresh">
                 <RefreshCw size={13} />
               </button>
             </div>
+
             {checkpoints.length > 0 && (
               <div className="panel-card" style={{ padding: 10 }}>
                 <strong style={{ fontSize: 12 }}>Checkpoints &amp; Undo</strong>
-                {checkpoints.slice(0, 8).map((cp) => (
+                {checkpoints.slice(0, 6).map((cp) => (
                   <div key={cp.id} className="file-row" style={{ justifyContent: 'space-between' }}>
                     <span className="mono" style={{ fontSize: 11, opacity: cp.restored ? 0.55 : 1 }}>
                       {cp.path} ({cp.action})
@@ -246,6 +365,66 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                 ))}
               </div>
             )}
+
+            {openFilePath && (
+              <div className="panel-card" style={{ padding: 10, gap: 6 }}>
+                <div className="panel-card-head">
+                  <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
+                    {openFilePath}
+                  </span>
+                  <div className="row-gap" style={{ gap: 4 }}>
+                    <button
+                      type="button"
+                      className="btn-primary auto"
+                      style={{ padding: '3px 8px', fontSize: 11.5 }}
+                      disabled={savingFile}
+                      onClick={saveFile}
+                    >
+                      <Save size={11} /> Save
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ padding: '3px 8px', fontSize: 11.5 }}
+                      onClick={() => setOpenFilePath('')}
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  className="editor-box"
+                  value={openFileContent}
+                  onChange={(e) => setOpenFileContent(e.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="panel-card" style={{ padding: 6, gap: 2 }}>
+              {wsFiles.files.length === 0 ? (
+                <div className="empty-mini">Workspace is empty</div>
+              ) : (
+                wsFiles.files.map((f) =>
+                  f.type === 'dir' ? (
+                    <div key={f.path} className="file-row">
+                      <Folder size={13} color="var(--accent)" />
+                      <span>{f.path}</span>
+                    </div>
+                  ) : (
+                    <button
+                      key={f.path}
+                      type="button"
+                      className={`file-row file-row-btn ${openFilePath === f.path ? 'active' : ''}`}
+                      onClick={() => openFile(f.path)}
+                    >
+                      <FileCode2 size={13} color="var(--text-muted)" />
+                      <span>{f.path}</span>
+                    </button>
+                  )
+                )
+              )}
+            </div>
+
             {diffInfo.isGitRepo && diffInfo.status.length > 0 && (
               <div className="panel-card" style={{ padding: 10 }}>
                 <strong style={{ fontSize: 12 }}>Git Status</strong>
@@ -257,27 +436,8 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                 ))}
               </div>
             )}
-            <div className="panel-card" style={{ padding: 8, gap: 2 }}>
-              {wsFiles.files.length === 0 ? (
-                <div className="empty-mini">Workspace is empty</div>
-              ) : (
-                wsFiles.files.map((f) => (
-                  <div key={f.path} className="file-row">
-                    {f.type === 'dir' ? (
-                      <Folder size={13} color="var(--accent)" />
-                    ) : (
-                      <FileCode2 size={13} color="var(--text-muted)" />
-                    )}
-                    <span>{f.path}</span>
-                  </div>
-                ))
-              )}
-            </div>
-            {diffInfo.diff && (
-              <div className="collapse-body" style={{ maxHeight: 260 }}>
-                {diffInfo.diff}
-              </div>
-            )}
+
+            {diffInfo.diff && <DiffViewer diff={diffInfo.diff} />}
           </>
         )}
 
@@ -310,9 +470,10 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
 
         {activeTab === 'tasks' && (
           <>
+            <strong style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Agent Checklist</strong>
             {steps.length === 0 ? (
-              <div className="empty-mini">
-                Task progress steps will appear here automatically during multi-step runs.
+              <div className="empty-mini" style={{ padding: '16px 10px' }}>
+                Task steps appear here during multi-step runs.
               </div>
             ) : (
               steps.map((st, idx) => (
@@ -330,18 +491,99 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
                 </div>
               ))
             )}
+
+            <div className="panel-card-head" style={{ marginTop: 8 }}>
+              <strong style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                Background Processes ({bgTasks.length})
+              </strong>
+              <button type="button" className="icon-btn" onClick={loadBgTasks} title="Refresh">
+                <RefreshCw size={12} />
+              </button>
+            </div>
+            <form onSubmit={handleStartBgTask} className="row-gap" style={{ flexWrap: 'nowrap' }}>
+              <input
+                className="input mono"
+                style={{ fontSize: 11.5 }}
+                placeholder="npm run dev, node server.js..."
+                value={bgCmd}
+                onChange={(e) => setBgCmd(e.target.value)}
+              />
+              <button type="submit" className="btn-primary auto" style={{ padding: '6px 9px' }}>
+                <Play size={12} />
+              </button>
+            </form>
+            {bgTasks.map((t) => (
+              <div key={t.id} className="task-card">
+                <div className="panel-card-head">
+                  <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
+                    {t.label}
+                  </span>
+                  <div className="row-gap" style={{ gap: 4 }}>
+                    <span className={`pill ${t.status === 'running' ? 'accent' : t.status === 'completed' ? 'success' : 'danger'}`}>
+                      {t.status}
+                    </span>
+                    {t.status === 'running' && (
+                      <button
+                        type="button"
+                        className="btn-danger"
+                        style={{ padding: '2px 6px', fontSize: 11 }}
+                        onClick={() => handleKillBgTask(t.id)}
+                      >
+                        <Square size={10} fill="currentColor" /> Stop
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {t.output && <div className="task-log">{t.output}</div>}
+              </div>
+            ))}
           </>
         )}
 
         {activeTab === 'terminal' && (
           <>
+            <div className="panel-card-head">
+              <span
+                className="mono"
+                style={{ fontSize: 11, color: 'var(--accent)', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                title={shellCwd}
+              >
+                {shellCwd || 'Workspace Shell'}
+              </span>
+              {termLogs.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '2px 7px', fontSize: 11 }}
+                  onClick={() => setTermLogs([])}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <div className="row-gap" style={{ gap: 4 }}>
+              {['ls', 'node -v', 'git status'].map((quick) => (
+                <button
+                  key={quick}
+                  type="button"
+                  className="pill pill-btn mono"
+                  style={{ fontSize: 11 }}
+                  onClick={() => runTerminal(null, quick)}
+                >
+                  {quick}
+                </button>
+              ))}
+            </div>
+
             <form onSubmit={runTerminal} className="row-gap" style={{ flexWrap: 'nowrap' }}>
               <input
                 className="input mono"
                 style={{ fontSize: 12 }}
-                placeholder="ls -la, node -v, npm test..."
+                placeholder="cd src, ls, node -v, npm test... (↑/↓ history)"
                 value={cmdInput}
                 onChange={(e) => setCmdInput(e.target.value)}
+                onKeyDown={handleShellKeyDown}
               />
               <button type="submit" className="btn-primary auto" disabled={termBusy}>
                 Run
@@ -350,15 +592,22 @@ export default function AuxPane({ conversation, activeTab, setActiveTab, onToast
             <div className="terminal-out">
               {termLogs.length === 0 ? (
                 <span style={{ color: 'var(--text-muted)' }}>
-                  Run commands directly inside your active workspace.
+                  Persistent workspace shell — supports cd tracking and ↑/↓ command history.
                 </span>
               ) : (
                 termLogs.map((log, i) => (
-                  <div key={i} style={{ marginBottom: 14, borderBottom: '1px solid var(--border-subtle)', paddingBottom: 10 }}>
+                  <div
+                    key={i}
+                    style={{
+                      marginBottom: 14,
+                      borderBottom: '1px solid var(--border-subtle)',
+                      paddingBottom: 10,
+                    }}
+                  >
                     <div style={{ color: 'var(--accent)', marginBottom: 4 }}>
                       $ {log.command}{' '}
                       <span style={{ color: log.exitCode === 0 ? 'var(--success)' : 'var(--danger)' }}>
-                        (exit {log.exitCode})
+                        (exit {log.exitCode} · {log.durationMs || 0}ms)
                       </span>
                     </div>
                     {log.stdout && <div>{log.stdout}</div>}

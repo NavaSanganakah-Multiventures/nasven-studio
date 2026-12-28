@@ -388,6 +388,41 @@ function callDemoAgent({ messages }) {
     }
   }
 
+  // Case 0b: File outline / diff / find_files demo
+  if (/\b(outline|symbols|functions)\b/i.test(lower)) {
+    if (step === 0) {
+      return {
+        thinking: 'Extracting code outline symbols from src/app.js using get_file_outline.',
+        text: '',
+        toolCalls: [{ id: 'demo_outline_1', name: 'get_file_outline', args: { path: 'src/app.js' } }],
+      };
+    }
+    const res = JSON.parse(toolsAfter[0]?.content || '{}');
+    const syms = (res.symbols || []).map((s) => `- line \`${s.line}\` **${s.kind}** \`${s.name}\``).join('\n');
+    return {
+      thinking: 'Outline extracted.',
+      text: `### Outline for \`${res.path || 'src/app.js'}\`\n\n${syms || '_No symbols found_'}`,
+      toolCalls: [],
+    };
+  }
+  if (/\b(diff|changes|status)\b/i.test(lower) && !/\b(mcp|system|time)\b/i.test(lower)) {
+    if (step === 0) {
+      return {
+        thinking: 'Checking workspace git status and diff via get_diff.',
+        text: '',
+        toolCalls: [{ id: 'demo_diff_1', name: 'get_diff', args: {} }],
+      };
+    }
+    const res = JSON.parse(toolsAfter[0]?.content || '{}');
+    return {
+      thinking: 'Reporting workspace diff.',
+      text: res.diff
+        ? `### Workspace Diff\n\`\`\`diff\n${res.diff.slice(0, 2000)}\n\`\`\``
+        : `Workspace has **${(res.status || []).length}** tracked/changed entries (${res.isGitRepo ? 'git repo' : 'non-git folder'}).`,
+      toolCalls: [],
+    };
+  }
+
   // Case 1: Subagent delegation demo
   if (/\b(subagent|delegate|research|review|audit)\b/i.test(lower)) {
     if (step === 0) {

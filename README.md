@@ -6,16 +6,16 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ---
 
-## Features (v1.2.0)
+## Features (v1.3.0)
 
-- **White-Label Branding (`config/brand.json` & live UI editor)**: Rename the app, change logo monogram, tagline, accent color, dark/light theme, custom config folder name (default `.nasven`), and agent persona live.
-- **10+ LLM Provider & Gateway Presets**: **Google Gemini API**, **Kilo AI Gateway** (`https://ai-gateway.kilo.ai/api/v1`), **OpenCode**, **OpenRouter**, **Groq**, **OpenAI**, **Anthropic Claude**, **Ollama**, **LM Studio**, Custom OpenAI-compatible, and **Local Demo Mode** — with live **Test & Fetch Models** and 120s request timeouts.
-- **External Agents Hub (ACP / CLI Bridge)**: Auto-detects and connects **OpenCode CLI** (`opencode acp`), **Gemini CLI** (`stream-json`), **Cline CLI** (`--acp`), and **Kilo Code CLI** as your primary chat engine or subagent delegate, enforcing `readOnly` and `permissionMode`!
-- **Active `@skill` Invocation & Plugin Runner**: Type `@` in chat to autocomplete & load any installed `SKILL.md` on demand, or click **Run** on any skill card. Plugin cards highlight bundled executable hooks and MCP servers.
-- **Universal Plugin & Extension Installer**: Install `plugin.json`, **Gemini CLI** (`gemini-extension.json`), or shared **`SKILL.md`** bundles directly from a **GitHub URL (ZIP — no git needed on Windows)** or a local folder (with symlink & path-traversal protection), plus 1-click **Import Local MCPs**.
-- **Cross-Tool Discovery**: Automatically shares skills & rules from `.nasven/`, `.agents/`, `.opencode/`, `.gemini/`, `.kilocode/`, and `.clinerules` (toggleable in **Agents** tab).
-- **Agent Modes (`Code`, `Plan`, `Debug`, `Review`, `Ask`)** & **File Checkpoints / `/undo`**.
-- **Production Security & Automated Tests**: Loopback-only (`127.0.0.1`) binding, strict localhost CORS, HTTP security headers (`nosniff`, `DENY`, `no-referrer`), Electron single-instance lock, and built-in `npm test` suite executed on every CI run.
+- **Antigravity-Grade Coding Toolset**: `list_dir`, `find_files`, `search_files`, `get_file_outline` (JS/TS/Python/Go/Rust symbols), `read_file`, `write_file`, `replace_in_file`, `multi_replace_in_file`, `delete_file`, `get_diff`, `run_command`, `manage_task`, `list_skills`, `lookup_skill`, `update_steps`, `create_artifact`, and `spawn_subagent`.
+- **Live Unified Diffs & Built-in Quick Editor**: Colored `+`/`-` diffs appear inline in chat tool cards and the **Files** tab; click any file in the workspace tree to view and edit it live!
+- **Persistent Shell & Background Processes**: `cd`-tracking workspace shell with `↑/↓` command history, plus a **Tasks** manager to start, inspect live logs, and stop long-running dev servers/watchers.
+- **Built-in Coding Mastery Skills**: Ships with `feature-builder`, `bug-hunter`, `code-refactor`, `security-audit`, `modern-ui-craft`, and `commit-conventions` — invoke via `@skill-name` in chat or click **Run** in **Skills**.
+- **Auto Repo Stack Context**: Automatically detects Node/React/Vite/Electron/Python/Go/Rust, npm scripts, and Git branch/status into the agent prompt.
+- **10+ LLM Provider & Gateway Presets**: **Google Gemini API**, **Kilo AI Gateway** (`https://ai-gateway.kilo.ai/api/v1`), **OpenCode**, **OpenRouter**, **Groq**, **OpenAI**, **Anthropic Claude**, **Ollama**, **LM Studio**, Custom OpenAI-compatible, and **Local Demo Mode**.
+- **External Agents Hub (ACP / CLI Bridge)**: Connect **OpenCode CLI**, **Gemini CLI**, **Cline CLI**, and **Kilo Code CLI** with `readOnly` & `permissionMode` enforcement.
+- **White-Label Branding, Checkpoints `/undo`, Universal Extension Installer & Security Hardening**: Loopback-only (`127.0.0.1`), strict CORS, Electron single-instance lock, symlink/path-traversal guards, and automated `npm test` CI suite.
 
 ---
 
@@ -23,8 +23,8 @@ Works on **Windows 10/11**, **macOS**, and **Linux** — both as a **Desktop App
 
 ### Option 1 — Download Ready `.exe` Installer (Recommended)
 The **Build Desktop App (Windows)** GitHub Actions workflow automatically runs tests and builds both:
-- `Nasven Studio-1.2.0-x64-Setup.exe` (Windows Installer)
-- `Nasven Studio-1.2.0-x64-Portable.exe` (No-install Portable App)
+- `Nasven Studio-1.3.0-x64-Setup.exe` (Windows Installer)
+- `Nasven Studio-1.3.0-x64-Portable.exe` (No-install Portable App)
 
 Download from **[Releases](https://github.com/NavaSanganakah-Multiventures/nasven-studio/releases)** or **Actions → latest workflow run → Artifacts → `windows-desktop-app`**.
 

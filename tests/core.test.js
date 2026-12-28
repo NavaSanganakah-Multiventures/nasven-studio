@@ -168,4 +168,86 @@ describe('HTTP API security & core flows', () => {
       await fetch(`${baseUrl}/api/conversations/${conv.id}`, { method: 'DELETE' });
     }
   });
+
+  it('supports v1.3.0 coding tools (find_files, outline, multi_replace diff, delete+/undo, list_skills)', async () => {
+    const found = await executeTool('find_files', { query: 'app.js' });
+    assert.ok(found.matches.some((m) => m.path.endsWith('app.js')));
+
+    const outline = await executeTool('get_file_outline', { path: 'src/app.js' });
+    assert.ok(outline.symbols.some((s) => s.name === 'greet'));
+
+    const skills = await executeTool('list_skills', {});
+    assert.ok(skills.skills.some((s) => s.name === 'feature-builder'));
+    assert.ok(skills.skills.some((s) => s.name === 'bug-hunter'));
+
+    const conv = await (
+      await fetch(`${baseUrl}/api/conversations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Coding Tools Test' }),
+      })
+    ).json();
+    const fname = `multi-${Date.now()}.js`;
+    try {
+      const w = await executeTool('write_file', { path: fname, content: 'const a = 1;\nconst b = 2;\n' }, { convId: conv.id });
+      assert.ok(w.diff.includes('+const a = 1;'));
+
+      const mr = await executeTool(
+        'multi_replace_in_file',
+        {
+          path: fname,
+          edits: [
+            { target: 'const a = 1;', replacement: 'const a = 10;' },
+            { target: 'const b = 2;', replacement: 'const b = 20;' },
+          ],
+        },
+        { convId: conv.id }
+      );
+      assert.equal(mr.editsApplied, 2);
+      assert.ok(mr.diff.includes('-const a = 1;'));
+      assert.ok(mr.diff.includes('+const b = 20;'));
+
+      await executeTool('delete_file', { path: fname }, { convId: conv.id });
+      assert.equal(fs.existsSync(path.join('./sample-workspace', fname)), false);
+
+      // /undo restores the deleted file!
+      const undone = await (await fetch(`${baseUrl}/api/conversations/${conv.id}/undo`, { method: 'POST' })).json();
+      assert.equal(undone.action, 'restored');
+      assert.equal(fs.existsSync(path.join('./sample-workspace', fname)), true);
+    } finally {
+      try { fs.unlinkSync(path.join('./sample-workspace', fname)); } catch { /* ignore */ }
+      await fetch(`${baseUrl}/api/conversations/${conv.id}`, { method: 'DELETE' });
+    }
+  });
+
+  it('tracks persistent shell cd, blocks escaping workspace, and manages background tasks', async () => {
+    const escaped = await (
+      await fetch(`${baseUrl}/api/workspace/terminal`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: 'cd ..' }),
+      })
+    ).json();
+    assert.equal(escaped.exitCode, 1);
+    assert.match(escaped.stderr, /outside active workspace/i);
+
+    const ctx = await (await fetch(`${baseUrl}/api/workspace/context`)).json();
+    assert.ok(Array.isArray(ctx.stacks) && ctx.stacks.length > 0);
+
+    const fileRes = await (await fetch(`${baseUrl}/api/workspace/file?path=src/app.js`)).json();
+    assert.match(fileRes.content, /greet/);
+
+    // Start a short background command and inspect it
+    const started = await (
+      await fetch(`${baseUrl}/api/tasks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: 'node -e "console.log(\'bg-ok\')"', label: 'bg-test' }),
+      })
+    ).json();
+    assert.ok(started.task?.id);
+    await new Promise((r) => setTimeout(r, 350));
+    const check = await (await fetch(`${baseUrl}/api/tasks/${started.task.id}`)).json();
+    assert.match(check.task.output, /bg-ok/);
+  });
 });

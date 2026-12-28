@@ -1,11 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { exec, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { recordCheckpoint } from './checkpoints.js';
 import { discoverAll } from './customizations.js';
+import { buildUnifiedDiff } from './diff.js';
 import { callMcpTool, getAllConnectedMcpTools } from './mcpClient.js';
+import { extractFileOutline } from './repoContext.js';
 import { resolveWorkspaceDir, saveArtifactFile } from './store.js';
+import {
+  getBackgroundTask,
+  killBackgroundTask,
+  listBackgroundTasks,
+  runPersistentCommand,
+  startBackgroundTask,
+} from './terminal.js';
 
 function safeWorkspacePath(relPath = '.') {
   const ws = resolveWorkspaceDir();
@@ -20,16 +29,16 @@ function safeWorkspacePath(relPath = '.') {
   return resolved;
 }
 
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', '.next', '__pycache__']);
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', '.next', '__pycache__', 'release']);
 
-export function listWorkspaceFiles(subDir = '.', maxEntries = 200) {
+export function listWorkspaceFiles(subDir = '.', maxEntries = 250) {
   const ws = resolveWorkspaceDir();
   const target = safeWorkspacePath(subDir);
   if (!fs.existsSync(target)) throw new Error(`Directory not found: ${subDir}`);
   const results = [];
 
   function walk(dir, depth) {
-    if (results.length >= maxEntries || depth > 4) return;
+    if (results.length >= maxEntries || depth > 5) return;
     const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => {
       if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
       return a.name.localeCompare(b.name);
@@ -53,13 +62,43 @@ export function listWorkspaceFiles(subDir = '.', maxEntries = 200) {
   return results;
 }
 
+export function readWorkspaceFileRaw(relPath) {
+  const full = safeWorkspacePath(relPath);
+  if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+    throw new Error(`File not found: ${relPath}`);
+  }
+  const stat = fs.statSync(full);
+  if (stat.size > 1024 * 1024) {
+    throw new Error(`File too large to open in quick editor (${Math.round(stat.size / 1024)} KB)`);
+  }
+  return {
+    path: relPath,
+    size: stat.size,
+    content: fs.readFileSync(full, 'utf8'),
+  };
+}
+
+export function writeWorkspaceFileRaw(relPath, content) {
+  const full = safeWorkspacePath(relPath);
+  const before = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : '';
+  const after = String(content ?? '');
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, after, 'utf8');
+  return {
+    ok: true,
+    path: relPath,
+    bytes: Buffer.byteLength(after, 'utf8'),
+    ...buildUnifiedDiff(relPath, before, after),
+  };
+}
+
 export function getWorkspaceGitDiff() {
   const ws = resolveWorkspaceDir();
   return new Promise((resolve) => {
     execFile('git', ['status', '--short'], { cwd: ws, timeout: 4000, windowsHide: true }, (err, statusOut) => {
       if (err) {
         try {
-          const files = listWorkspaceFiles('.', 60).filter((f) => f.type === 'file');
+          const files = listWorkspaceFiles('.', 80).filter((f) => f.type === 'file');
           resolve({
             isGitRepo: false,
             status: files.map((f) => ({ code: '•', path: f.path, size: f.size })),
@@ -94,33 +133,8 @@ export function getWorkspaceGitDiff() {
   });
 }
 
-export function runShellInWorkspace(command, timeoutMs = 15000) {
-  const ws = resolveWorkspaceDir();
-  const isWin = process.platform === 'win32';
-  const shell = isWin ? process.env.ComSpec || 'cmd.exe' : process.env.SHELL || '/bin/bash';
-  return new Promise((resolve) => {
-    const start = Date.now();
-    exec(
-      command,
-      {
-        cwd: ws,
-        shell,
-        timeout: timeoutMs,
-        maxBuffer: 1024 * 1024,
-        windowsHide: true,
-      },
-      (err, stdout, stderr) => {
-        resolve({
-          command,
-          cwd: ws,
-          exitCode: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
-          stdout: String(stdout || '').slice(0, 8000),
-          stderr: String(stderr || '').slice(0, 4000),
-          durationMs: Date.now() - start,
-        });
-      }
-    );
-  });
+export function runShellInWorkspace(command, timeoutMs = 20000) {
+  return runPersistentCommand(command, { timeoutMs, useTrackedCwd: true });
 }
 
 export const CORE_TOOL_DEFINITIONS = [
@@ -132,6 +146,17 @@ export const CORE_TOOL_DEFINITIONS = [
       properties: {
         path: { type: 'string', description: 'Relative path inside workspace (default ".")' },
       },
+    },
+  },
+  {
+    name: 'find_files',
+    description: 'Find workspace files whose path matches a name or substring.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Filename or path substring (case-insensitive)' },
+      },
+      required: ['query'],
     },
   },
   {
@@ -148,8 +173,19 @@ export const CORE_TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'get_file_outline',
+    description: 'Extract classes, functions, exports, and methods with line numbers from a source file.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Relative file path inside workspace' },
+      },
+      required: ['path'],
+    },
+  },
+  {
     name: 'write_file',
-    description: 'Create or overwrite a file inside the active workspace.',
+    description: 'Create or overwrite a file inside the active workspace (records checkpoint + returns unified diff).',
     parameters: {
       type: 'object',
       properties: {
@@ -161,7 +197,7 @@ export const CORE_TOOL_DEFINITIONS = [
   },
   {
     name: 'replace_in_file',
-    description: 'Replace an exact target substring inside an existing workspace file.',
+    description: 'Replace an exact target substring inside an existing workspace file (returns unified diff).',
     parameters: {
       type: 'object',
       properties: {
@@ -170,6 +206,39 @@ export const CORE_TOOL_DEFINITIONS = [
         replacement: { type: 'string', description: 'Replacement string' },
       },
       required: ['path', 'target', 'replacement'],
+    },
+  },
+  {
+    name: 'multi_replace_in_file',
+    description: 'Apply multiple exact non-overlapping replacements in a single file atomically.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Relative file path inside workspace' },
+        edits: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              target: { type: 'string' },
+              replacement: { type: 'string' },
+            },
+            required: ['target', 'replacement'],
+          },
+        },
+      },
+      required: ['path', 'edits'],
+    },
+  },
+  {
+    name: 'delete_file',
+    description: 'Delete a file inside the active workspace (records checkpoint so /undo can restore it).',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Relative file path inside workspace' },
+      },
+      required: ['path'],
     },
   },
   {
@@ -184,8 +253,13 @@ export const CORE_TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'get_diff',
+    description: 'Inspect git status and unified diff inside the active workspace.',
+    parameters: { type: 'object', properties: {} },
+  },
+  {
     name: 'run_command',
-    description: 'Execute a bash command inside the active workspace directory.',
+    description: 'Execute a shell command in the persistent workspace terminal (tracks cd).',
     parameters: {
       type: 'object',
       properties: {
@@ -193,6 +267,25 @@ export const CORE_TOOL_DEFINITIONS = [
       },
       required: ['command'],
     },
+  },
+  {
+    name: 'manage_task',
+    description: 'Start, list, inspect logs, or stop long-running background shell tasks (e.g. dev servers, watchers).',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['start', 'list', 'status', 'kill'] },
+        command: { type: 'string', description: 'Command to run when action="start"' },
+        label: { type: 'string', description: 'Optional human-readable label for the task' },
+        task_id: { type: 'string', description: 'Task ID when action="status" or "kill"' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'list_skills',
+    description: 'List all available installed skills (name, description, plugin, enabled status).',
+    parameters: { type: 'object', properties: {} },
   },
   {
     name: 'lookup_skill',
@@ -259,14 +352,21 @@ export const CORE_TOOL_DEFINITIONS = [
   },
 ];
 
-export const APPROVAL_REQUIRED_TOOLS = new Set(['write_file', 'replace_in_file', 'run_command']);
+export const APPROVAL_REQUIRED_TOOLS = new Set([
+  'write_file',
+  'replace_in_file',
+  'multi_replace_in_file',
+  'delete_file',
+  'run_command',
+  'manage_task',
+]);
 
 export function getAllAvailableTools({ includeSubagents = true, readOnlyMode = false } = {}) {
   let base = includeSubagents
     ? CORE_TOOL_DEFINITIONS
     : CORE_TOOL_DEFINITIONS.filter((t) => t.name !== 'spawn_subagent');
   if (readOnlyMode) {
-    base = base.filter((t) => !APPROVAL_REQUIRED_TOOLS.has(t.name));
+    base = base.filter((t) => !['write_file', 'replace_in_file', 'multi_replace_in_file', 'delete_file', 'run_command'].includes(t.name));
   }
   const mcp = getAllConnectedMcpTools().map((m) => ({
     name: m.qualifiedName,
@@ -281,7 +381,11 @@ export async function executeTool(name, args = {}, context = {}) {
   const { convId, messageId, readOnlyMode, onSteps, onArtifact, onSubagent, onCheckpoint } = context;
 
   // Enforce read-only modes (Plan / Review / Ask)
-  if (readOnlyMode && APPROVAL_REQUIRED_TOOLS.has(name)) {
+  if (
+    readOnlyMode &&
+    (['write_file', 'replace_in_file', 'multi_replace_in_file', 'delete_file', 'run_command'].includes(name) ||
+      (name === 'manage_task' && args.action === 'start'))
+  ) {
     throw new Error(
       `Tool "${name}" is blocked in read-only mode. Switch mode to Code or Debug to modify files or run commands.`
     );
@@ -295,22 +399,21 @@ export async function executeTool(name, args = {}, context = {}) {
     const serverName = rest.slice(0, sep);
     const toolName = rest.slice(sep + 2);
     const res = await callMcpTool(serverName, toolName, args);
-    return {
-      ok: true,
-      server: serverName,
-      tool: toolName,
-      result: res,
-    };
+    return { ok: true, server: serverName, tool: toolName, result: res };
   }
 
   switch (name) {
     case 'list_dir': {
       const entries = listWorkspaceFiles(args.path || '.');
-      return {
-        ok: true,
-        workspace: resolveWorkspaceDir(),
-        entries,
-      };
+      return { ok: true, workspace: resolveWorkspaceDir(), entries };
+    }
+
+    case 'find_files': {
+      const q = String(args.query || '').toLowerCase();
+      if (!q) throw new Error('query is required');
+      const all = listWorkspaceFiles('.', 500).filter((f) => f.type === 'file');
+      const matches = all.filter((f) => f.path.toLowerCase().includes(q)).slice(0, 60);
+      return { ok: true, query: args.query, count: matches.length, matches };
     }
 
     case 'read_file': {
@@ -319,7 +422,7 @@ export async function executeTool(name, args = {}, context = {}) {
       const content = fs.readFileSync(full, 'utf8');
       const lines = content.split(/\r?\n/);
       const start = Math.max(1, Number(args.start_line) || 1);
-      const end = Math.min(lines.length, Number(args.end_line) || Math.min(lines.length, start + 250));
+      const end = Math.min(lines.length, Number(args.end_line) || Math.min(lines.length, start + 300));
       const numbered = lines
         .slice(start - 1, end)
         .map((line, i) => `${start + i}: ${line}`)
@@ -329,13 +432,23 @@ export async function executeTool(name, args = {}, context = {}) {
         path: args.path,
         totalLines: lines.length,
         range: `${start}-${end}`,
+        truncated: end < lines.length,
         content: numbered,
       };
+    }
+
+    case 'get_file_outline': {
+      const full = safeWorkspacePath(args.path);
+      if (!fs.existsSync(full)) throw new Error(`File not found: ${args.path}`);
+      const outline = extractFileOutline(full);
+      return { ok: true, path: args.path, ...outline };
     }
 
     case 'write_file': {
       const full = safeWorkspacePath(args.path);
       const existed = fs.existsSync(full);
+      const before = existed ? fs.readFileSync(full, 'utf8') : '';
+      const after = String(args.content ?? '');
       const cp = recordCheckpoint({
         convId,
         messageId,
@@ -344,13 +457,15 @@ export async function executeTool(name, args = {}, context = {}) {
       });
       if (cp) onCheckpoint?.(cp);
       fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, String(args.content ?? ''), 'utf8');
+      fs.writeFileSync(full, after, 'utf8');
+      const diffInfo = buildUnifiedDiff(args.path, before, after);
       return {
         ok: true,
         path: args.path,
         action: existed ? 'updated' : 'created',
-        bytes: Buffer.byteLength(String(args.content ?? ''), 'utf8'),
+        bytes: Buffer.byteLength(after, 'utf8'),
         checkpointId: cp?.id || null,
+        ...diffInfo,
       };
     }
 
@@ -361,20 +476,64 @@ export async function executeTool(name, args = {}, context = {}) {
       if (!orig.includes(args.target)) {
         throw new Error(`Target substring not found in ${args.path}`);
       }
-      const cp = recordCheckpoint({
-        convId,
-        messageId,
-        relPath: args.path,
-        action: 'replaced',
-      });
+      const cp = recordCheckpoint({ convId, messageId, relPath: args.path, action: 'replaced' });
       if (cp) onCheckpoint?.(cp);
       const next = orig.replace(args.target, args.replacement);
       fs.writeFileSync(full, next, 'utf8');
+      const diffInfo = buildUnifiedDiff(args.path, orig, next);
       return {
         ok: true,
         path: args.path,
         action: 'replaced',
         checkpointId: cp?.id || null,
+        ...diffInfo,
+      };
+    }
+
+    case 'multi_replace_in_file': {
+      const full = safeWorkspacePath(args.path);
+      if (!fs.existsSync(full)) throw new Error(`File not found: ${args.path}`);
+      const orig = fs.readFileSync(full, 'utf8');
+      const edits = Array.isArray(args.edits) ? args.edits : [];
+      if (edits.length === 0) throw new Error('edits array is required');
+      let next = orig;
+      for (let i = 0; i < edits.length; i++) {
+        const { target, replacement } = edits[i];
+        if (!target || !next.includes(target)) {
+          throw new Error(`Edit #${i + 1} target substring not found in ${args.path}`);
+        }
+        next = next.replace(target, String(replacement ?? ''));
+      }
+      const cp = recordCheckpoint({ convId, messageId, relPath: args.path, action: 'multi_replaced' });
+      if (cp) onCheckpoint?.(cp);
+      fs.writeFileSync(full, next, 'utf8');
+      const diffInfo = buildUnifiedDiff(args.path, orig, next);
+      return {
+        ok: true,
+        path: args.path,
+        action: 'multi_replaced',
+        editsApplied: edits.length,
+        checkpointId: cp?.id || null,
+        ...diffInfo,
+      };
+    }
+
+    case 'delete_file': {
+      const full = safeWorkspacePath(args.path);
+      if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+        throw new Error(`File not found: ${args.path}`);
+      }
+      const before = fs.readFileSync(full, 'utf8');
+      const cp = recordCheckpoint({ convId, messageId, relPath: args.path, action: 'deleted' });
+      if (cp) onCheckpoint?.(cp);
+      fs.unlinkSync(full);
+      const diffInfo = buildUnifiedDiff(args.path, before, '');
+      return {
+        ok: true,
+        path: args.path,
+        action: 'deleted',
+        checkpointId: cp?.id || null,
+        ...diffInfo,
       };
     }
 
@@ -382,7 +541,7 @@ export async function executeTool(name, args = {}, context = {}) {
       const query = String(args.query || '').toLowerCase();
       if (!query) throw new Error('Search query is required');
       const ws = resolveWorkspaceDir();
-      const files = listWorkspaceFiles('.', 300).filter((f) => f.type === 'file');
+      const files = listWorkspaceFiles('.', 400).filter((f) => f.type === 'file');
       const matches = [];
       for (const f of files) {
         if (matches.length >= 60) break;
@@ -398,15 +557,55 @@ export async function executeTool(name, args = {}, context = {}) {
             }
           }
         } catch {
-          // ignore binary/unreadable files
+          // ignore binary files
         }
       }
       return { ok: true, query: args.query, count: matches.length, matches };
     }
 
+    case 'get_diff': {
+      const info = await getWorkspaceGitDiff();
+      return { ok: true, ...info };
+    }
+
     case 'run_command': {
       const res = await runShellInWorkspace(String(args.command || ''));
       return { ok: res.exitCode === 0, ...res };
+    }
+
+    case 'manage_task': {
+      const action = args.action;
+      if (action === 'list') return { ok: true, tasks: listBackgroundTasks() };
+      if (action === 'status') {
+        const task = getBackgroundTask(args.task_id);
+        if (!task) throw new Error(`Task not found: ${args.task_id}`);
+        return { ok: true, task };
+      }
+      if (action === 'kill') {
+        const task = killBackgroundTask(args.task_id);
+        if (!task) throw new Error(`Task not found: ${args.task_id}`);
+        return { ok: true, task };
+      }
+      if (action === 'start') {
+        const task = startBackgroundTask(args.command, args.label);
+        return { ok: true, task };
+      }
+      throw new Error(`Invalid manage_task action: ${action}`);
+    }
+
+    case 'list_skills': {
+      const discovered = discoverAll();
+      return {
+        ok: true,
+        count: discovered.skills.length,
+        skills: discovered.skills.map((s) => ({
+          name: s.name,
+          description: s.description,
+          plugin: s.plugin,
+          source: s.source,
+          enabled: s.enabled,
+        })),
+      };
     }
 
     case 'lookup_skill': {
@@ -468,7 +667,6 @@ export async function executeTool(name, args = {}, context = {}) {
         summary: '',
       };
       onSubagent?.(sub);
-      // Run focused workspace inspection helper in subagent
       const files = listWorkspaceFiles('.', 40);
       const summary = await context.runSubagent?.(sub, files);
       const doneSub = {

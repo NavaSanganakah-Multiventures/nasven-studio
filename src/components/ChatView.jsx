@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { renderSafeMarkdown } from '../lib/markdown.js';
+import DiffViewer from './DiffViewer.jsx';
 
 const SLASH_COMMANDS = [
   { cmd: '/new', desc: 'Start a fresh conversation' },
@@ -31,11 +32,14 @@ const SLASH_COMMANDS = [
 ];
 
 function ToolCallCard({ tc, onApprove }) {
-  const [open, setOpen] = useState(tc.status === 'awaiting_approval' || tc.status === 'error');
+  const hasDiff = Boolean(tc.result && typeof tc.result === 'object' && tc.result.diff);
+  const [open, setOpen] = useState(
+    tc.status === 'awaiting_approval' || tc.status === 'error' || hasDiff
+  );
 
   useEffect(() => {
-    if (tc.status === 'awaiting_approval') setOpen(true);
-  }, [tc.status]);
+    if (tc.status === 'awaiting_approval' || hasDiff) setOpen(true);
+  }, [tc.status, hasDiff]);
 
   const statusIcon =
     tc.status === 'running' ? (
@@ -48,13 +52,27 @@ function ToolCallCard({ tc, onApprove }) {
       <AlertCircle size={13} color="var(--danger)" />
     );
 
+  const added = tc.result?.added || 0;
+  const removed = tc.result?.removed || 0;
+
   return (
     <div className="collapse-card">
       <button className="collapse-head" type="button" onClick={() => setOpen((v) => !v)}>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         {statusIcon}
         <span className="collapse-title">{tc.name}</span>
+        {tc.args?.path && (
+          <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            {tc.args.path}
+          </span>
+        )}
         <span className="collapse-meta">
+          {hasDiff && (
+            <>
+              {added > 0 && <span style={{ color: 'var(--success)' }}>+{added}</span>}
+              {removed > 0 && <span style={{ color: 'var(--danger)' }}>-{removed}</span>}
+            </>
+          )}
           {tc.status === 'awaiting_approval'
             ? 'Needs approval'
             : tc.durationMs !== undefined
@@ -87,20 +105,22 @@ function ToolCallCard({ tc, onApprove }) {
 
       {open && (
         <div className="collapse-body">
-          <div style={{ marginBottom: 8, color: 'var(--text-muted)' }}>
-            Args:
-          </div>
-          <div>{JSON.stringify(tc.args || {}, null, 2)}</div>
-          {tc.result !== undefined && (
+          {hasDiff ? (
+            <DiffViewer diff={tc.result.diff} />
+          ) : (
             <>
-              <div style={{ margin: '10px 0 6px', color: 'var(--text-muted)' }}>
-                Result:
-              </div>
-              <div>
-                {typeof tc.result === 'string'
-                  ? tc.result
-                  : JSON.stringify(tc.result, null, 2)}
-              </div>
+              <div style={{ marginBottom: 6, color: 'var(--text-muted)' }}>Args:</div>
+              <div>{JSON.stringify(tc.args || {}, null, 2)}</div>
+              {tc.result !== undefined && (
+                <>
+                  <div style={{ margin: '10px 0 6px', color: 'var(--text-muted)' }}>Result:</div>
+                  <div>
+                    {typeof tc.result === 'string'
+                      ? tc.result
+                      : JSON.stringify(tc.result, null, 2)}
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>
