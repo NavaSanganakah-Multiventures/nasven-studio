@@ -160,11 +160,22 @@ export async function runAgentTurn(input) {
   finally { settlingTurns--; }
 }
 
-async function runAgentTurnInternal({ convId, userMessage, sendEvent }) {
+export function getContinuation(conversation, messageId) {
+  const last = conversation?.messages?.at(-1);
+  if (!messageId || last?.id !== messageId || last.role !== 'assistant' || last.statusNote !== true || last.continuation?.allowed !== true) return null;
+  return last.continuation;
+}
+
+async function runAgentTurnInternal({ convId, userMessage, sendEvent, continuationId }) {
   const settings = getSettingsRaw();
   const mode = getMode(settings.activeMode);
   const conv = getConversation(convId);
   if (!conv) throw new Error('Conversation not found');
+  const continuation = continuationId ? getContinuation(conv, continuationId) : null;
+  if (continuationId && (!continuation || (settings.activeAgent || 'builtin') !== 'builtin')) {
+    throw new Error('This incomplete turn is no longer available to continue with the built-in agent.');
+  }
+  if (continuation) userMessage = 'Continue the unfinished task in this conversation. Use the recorded results; do not repeat completed actions. First check the unfinished checklist, if any. Report a blocker or the final result honestly.';
 
   stopRun(convId);
   const controller = new AbortController();
@@ -298,6 +309,7 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent }) {
 
   const systemPrompt = [
     basePrompt,
+    continuation ? '## Explicit task continuation\nResume the prior task using recorded evidence. Preserve completed checklist entries, update unresolved items, and do not repeat completed writes or commands. Keep the current turn limit and permission rules.' : '',
     mentionMatches.length
       ? `## User-Requested Skills This Turn\nThe user explicitly tagged: ${mentionMatches.map((m) => `\`${m}\``).join(', ')}. Call \`lookup_skill\` for any matching skill before responding.`
       : '',
@@ -318,7 +330,9 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent }) {
   let endReason = 'step_limit';
   // Only a checklist explicitly updated in this turn can determine its outcome.
   // Keep earlier conversation checklists intact for the user to reference.
-  let turnChecklist = null;
+  let turnChecklist = continuation && Array.isArray(continuation.checklist) ? continuation.checklist : null;
+  const directoryFailures = new Map();
+  let directoryStop = null;
   try {
     const routingState = createRoutingState(settings);
     for (let stepIdx = 0; stepIdx < maxSteps; stepIdx++) {
@@ -396,12 +410,13 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent }) {
           startedAt: new Date().toISOString(),
         };
 
-        await runLifecycleHooks('pre_tool_use', { convId, tool: tc.name, args: tc.args }, (evt) => {
+        const skipped = Boolean(directoryStop);
+        if (!skipped) await runLifecycleHooks('pre_tool_use', { convId, tool: tc.name, args: tc.args }, (evt) => {
           sendEvent('hook_event', evt);
         });
 
         const needsApproval =
-          !mode.readOnly && settings.permissionMode === 'ask' && APPROVAL_REQUIRED_TOOLS.has(tc.name);
+          !skipped && !mode.readOnly && settings.permissionMode === 'ask' && APPROVAL_REQUIRED_TOOLS.has(tc.name);
 
         let approved = true;
         if (needsApproval) {
@@ -420,7 +435,11 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent }) {
           if (controller.signal.aborted) approved = false;
         }
 
-        if (!approved) {
+        if (skipped) {
+          callRecord.status = 'error';
+          callRecord.result = { ok: false, error: 'Not executed: repeated directory failure stopped this turn.' };
+          callRecord.durationMs = 0;
+        } else if (!approved) {
           callRecord.status = 'rejected';
           callRecord.result = { ok: false, error: 'Rejected by user.' };
           callRecord.durationMs = 0;
@@ -520,8 +539,18 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent }) {
 
         sendEvent('tool_result', { messageId: assistantMsg.id, toolCall: callRecord });
         if (callRecord.status !== 'done') stepFailed = true;
+        // Stop repeated deterministic directory failures, rather than spending
+        // all remaining model steps on the same invalid workspace/command.
+        if (!skipped && tc.name === 'run_command' && callRecord.result?.ok === false) {
+          const code = callRecord.result.errorCode;
+          if (['WORKSPACE_OUTSIDE', 'DIRECTORY_COMMAND_INVALID', 'DIRECTORY_NOT_FOUND'].includes(code)) {
+            const count = (directoryFailures.get(code) || 0) + 1;
+            directoryFailures.set(code, count);
+            if (count >= 2) directoryStop = code;
+          }
+        }
 
-        await runLifecycleHooks(
+        if (!skipped) await runLifecycleHooks(
           'post_tool_use',
           { convId, tool: tc.name, status: callRecord.status, durationMs: callRecord.durationMs },
           (evt) => sendEvent('hook_event', evt)
@@ -541,6 +570,10 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent }) {
       }
       if (controller.signal.aborted) break;
       sendEvent('step_finished', { step: stepsUsed, status: stepFailed ? 'error' : 'done' });
+      if (directoryStop) {
+        endReason = directoryStop === 'WORKSPACE_OUTSIDE' ? 'blocked_workspace' : 'repeated_directory_error';
+        break;
+      }
     }
 
     if (controller.signal.aborted) {
@@ -551,13 +584,21 @@ async function runAgentTurnInternal({ convId, userMessage, sendEvent }) {
       const pending = (turnChecklist || []).filter((entry) => entry.status !== 'done');
       const reason = endReason === 'step_limit'
         ? `The turn reached its ${maxSteps}-step limit before a final response.`
-        : endReason === 'pending_tasks' ? 'The task checklist still has unfinished items.' : 'The model returned no final response.';
+        : endReason === 'pending_tasks' ? 'The task checklist still has unfinished items.'
+        : endReason === 'blocked_workspace' ? 'Repeated attempts to enter another workspace were blocked. Open the intended project folder in the Workspace selector before running a new task there.'
+        : endReason === 'repeated_directory_error' ? 'Repeated directory commands failed. Review the recorded error and correct the folder path or command before continuing.'
+        : 'The model returned no final response.';
       const remaining = pending.length
         ? `\n\nRemaining checklist (${pending.length}):\n${pending.slice(0, 8).map((entry) => `- ${entry.title}`).join('\n')}`
         : '';
+      const allowed = endReason !== 'blocked_workspace';
+      const nextAction = allowed
+        ? 'Review the recorded tool results and choose Continue task when ready. The next turn has its own bounded step budget.'
+        : 'The conversation remains in this workspace. Start a conversation in the correct project folder to avoid editing unrelated files.';
       const message = {
-        id: crypto.randomUUID(), role: 'assistant', content: `**Turn incomplete.** ${reason} Steps used: ${stepsUsed}.${remaining}\n\nReview the recorded tool results and send another message to continue when ready.`,
+        id: crypto.randomUUID(), role: 'assistant', content: `**Turn incomplete.** ${reason} Steps used: ${stepsUsed}.${remaining}\n\n${nextAction}`,
         toolCalls: [], createdAt: new Date().toISOString(), provider: settings.provider, model: settings.model, statusNote: true,
+        continuation: { allowed, reason: endReason, checklist: Array.isArray(turnChecklist) ? structuredClone(turnChecklist) : null },
       };
       updateConversation(convId, (c) => ({ ...c, messages: [...c.messages, message] }));
       sendEvent('incomplete', { reason: endReason, message: reason, stepsUsed, conversation: getConversation(convId) });

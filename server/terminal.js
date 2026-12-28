@@ -76,7 +76,7 @@ export function runPersistentCommand(command, { timeoutMs = 20000, useTrackedCwd
   const directoryChange = useTrackedCwd ? parseDirectoryChange(trimmed) : null;
   if (directoryChange?.error) {
     return Promise.resolve({ command: trimmed, cwd, exitCode: 1, stdout: '',
-      stderr: directoryChange.error, durationMs: Date.now() - start });
+      stderr: directoryChange.error, errorCode: 'DIRECTORY_COMMAND_INVALID', durationMs: Date.now() - start });
   }
   if (directoryChange) {
     const rawTarget = directoryChange.target;
@@ -88,6 +88,7 @@ export function runPersistentCommand(command, { timeoutMs = 20000, useTrackedCwd
         exitCode: 1,
         stdout: '',
         stderr: `Directory not found: ${rawTarget}`,
+        errorCode: 'DIRECTORY_NOT_FOUND',
         durationMs: Date.now() - start,
       });
     }
@@ -98,6 +99,7 @@ export function runPersistentCommand(command, { timeoutMs = 20000, useTrackedCwd
         exitCode: 1,
         stdout: '',
         stderr: `Blocked: cannot cd outside active workspace (${ws}). Select the project folder in the Workspace selector first.`,
+        errorCode: 'WORKSPACE_OUTSIDE',
         durationMs: Date.now() - start,
       });
     }

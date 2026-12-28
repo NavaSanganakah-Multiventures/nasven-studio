@@ -86,6 +86,10 @@ The sidebar lists saved workspace folders. Browse to an existing project, or ent
 
 For an existing Git clone, select the clone's root directory rather than attempting to change to it from the sample workspace. Use a separate cd command for subfolders inside the selected root.
 
+## Continuing incomplete tasks
+
+If a built-in agent reaches its bounded turn limit, has unfinished checklist items, or returns no final answer, the latest incomplete message offers **Continue task**. It is an explicit user action, preserves the prior recorded checklist and results, and runs one new turn under the existing step and permission settings. Repeated deterministic directory failures stop early with actionable guidance instead of wasting remaining model calls. If the project is outside the current workspace, select the project folder and start a conversation there; Studio does not automatically change workspace boundaries or replay completed tools; continuation passes the existing results to the model and instructs it not to redo completed work.
+
 ## Security Notes
 
 - API keys are stored only inside `config/settings.json` (on Desktop: inside `%APPDATA%\<AppName>\workspace-data\config\settings.json`) and are never sent raw to the renderer.

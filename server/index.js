@@ -6,6 +6,7 @@ import { detectExternalAgents } from './acpClient.js';
 import {
   buildSystemPrompt,
   hasActiveAgentTurns,
+  getContinuation,
   resolveApproval,
   runAgentTurn,
   stopRun,
@@ -191,7 +192,12 @@ app.post('/api/conversations/:id/chat', async (req, res) => {
   const convId = req.params.id;
   const message = String(req.body?.message || '').trim();
   if (!message) return res.status(400).json({ error: 'Message is required' });
-  if (!getWorkspaceConversation(convId)) return res.status(404).json({ error: 'Conversation not found' });
+  const conversation = getWorkspaceConversation(convId);
+  if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+  const continuationId = req.body?.continuationId;
+  if (continuationId && (!getContinuation(conversation, continuationId) || (getSettingsRaw().activeAgent || 'builtin') !== 'builtin')) {
+    return res.status(409).json({ error: 'This incomplete turn is no longer available to continue with the built-in agent.' });
+  }
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -208,8 +214,9 @@ app.post('/api/conversations/:id/chat', async (req, res) => {
     if (!res.writableEnded) stopRun(convId);
   });
 
-  await runAgentTurn({ convId, userMessage: message, sendEvent });
-  res.end();
+  try { await runAgentTurn({ convId, userMessage: message, sendEvent, continuationId }); }
+  catch (err) { sendEvent('error', { message: err.message }); }
+  finally { res.end(); }
 });
 
 app.post('/api/conversations/:id/stop', (req, res) => {
