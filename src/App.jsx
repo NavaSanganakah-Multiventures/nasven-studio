@@ -1,3 +1,4 @@
+import { turnReport } from './lib/voice.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
@@ -75,6 +76,7 @@ export default function App() {
   const [auxOpen, setAuxOpen] = useState(() => typeof window === 'undefined' || window.innerWidth > 1080);
   const [reviewExpanded, setReviewExpanded] = useState(false);
   const [conversationQuery, setConversationQuery] = useState('');
+  const [voiceReport, setVoiceReport] = useState(null);
   const [isRunning, setIsRunning] = useState(false);
   const [toast, setToast] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -254,6 +256,15 @@ export default function App() {
   }, [showToast]);
 
   const handleNewConversation = useCallback(() => withConversationNavigation(createNewConversation), [withConversationNavigation, createNewConversation]);
+  useEffect(() => window.desktopAPI?.onAction?.(action => {
+    if (action === 'new') handleNewConversation();
+    else if (action === 'palette') setPaletteOpen(true);
+    else if (['workspace', 'agents', 'plugins', 'skills', 'mcp', 'settings'].includes(action)) {
+      setPaletteOpen(false);
+      setPage(action);
+    }
+  }), [handleNewConversation]);
+
   const handleOpenConversation = useCallback(id => withConversationNavigation(() => loadConversation(id)), [withConversationNavigation, loadConversation]);
 
   const handleDeleteConversation = async (e, id) => {
@@ -290,6 +301,11 @@ export default function App() {
           text,
           (event, data) => {
             if (runRef.current !== run) return;
+            if (['done', 'incomplete'].includes(event) && data.conversation) {
+              setVoiceReport({ id: run.conversationId, text: turnReport(data.conversation.messages, event === 'incomplete') });
+            } else if (event === 'error') {
+              setVoiceReport({ id: run.conversationId, text: 'Task failed. Check the activity panel.' });
+            }
             if (event === 'user_message') {
               updateConversationForRun((prev) =>
                 prev
@@ -415,6 +431,7 @@ export default function App() {
       } catch (err) {
         setActivityLog((prev) => closePendingActivity(prev, err.name === 'AbortError' ? 'stopped' : 'error'));
         if (err.name !== 'AbortError') {
+          setVoiceReport({ id: run.conversationId, text: 'Connection interrupted. Check the chat.' });
           showToast(err.message);
         }
       } finally {
@@ -826,6 +843,9 @@ export default function App() {
         {page === 'workspace' ? (
           <div className={`workspace-body ${auxOpen && reviewExpanded ? 'review-expanded' : ''}`}>
             <ChatView
+              cloudRuntime={customizations.cloudRuntime}
+              pluginTools={[...new Set(customizations.plugins.filter(p => p.enabled).flatMap(p => p.tools || []))]}
+              voiceReport={voiceReport?.id === activeConv?.id ? voiceReport : null}
               brand={brand}
               settings={settings}
               modes={modes}

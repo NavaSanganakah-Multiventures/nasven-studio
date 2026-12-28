@@ -221,3 +221,16 @@
   .studio-workbench .sidebar, .studio-workbench .prompt-card { transition: none; }
   .studio-workbench .prompt-card:hover { transform: none; }
 }
+
+.voice-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-size:12px; margin-bottom:8px; }
+.voice-bar label, .voice-bar button { display:inline-flex; align-items:center; gap:4px; }
+.voice-bar select { max-width:145px; }
+.voice-bar small { flex-basis:100%; opacity:.8; }
+.voice-bar [aria-pressed=true], .voice-bar input { color:var(--accent); accent-color:var(--accent); }
+
+.task-context, .plugin-tools, .tool-choice { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.task-context { font-size:12px; margin-bottom:9px; padding-bottom:8px; border-bottom:1px solid var(--border); }
+.task-context > span:first-child { color:var(--accent); font-weight:600; }
+.task-context summary, .tool-choice { cursor:pointer; }
+.plugin-tools { padding:6px 0; overflow-wrap:anywhere; }
+.tool-choice { flex-wrap:nowrap; padding:5px 0; }

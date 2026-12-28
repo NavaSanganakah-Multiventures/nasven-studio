@@ -1,7 +1,8 @@
+import { catalog } from './pluginTools.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { exec } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
 import {
   EXTENSIONS_DIR,
   USER_DATA_ROOT,
@@ -293,6 +294,7 @@ export function discoverAll() {
         enabled,
         source: root.label,
         path: pDir,
+        tools: catalog.filter(t => Array.isArray(manifest.tools) && manifest.tools.includes(t.id)).map(t => t.id),
         skills: bundledSkills,
         rules: bundledRules,
         hooksCount: bundledHooks,
@@ -332,6 +334,7 @@ export function discoverAll() {
 
   return {
     roots,
+    toolCatalog: catalog,
     plugins,
     skills: Array.from(skillsMap.values()),
     rules: Array.from(rulesMap.values()),
@@ -408,15 +411,18 @@ export function deleteSkillFile(skillPath) {
   return { deleted: true };
 }
 
-export function createPlugin({ name, description, author, skillName, skillDescription, skillInstructions, ruleContent }) {
+export function createPlugin({ tools = [], name, description, author, skillName, skillDescription, skillInstructions, ruleContent }) {
   const safe = String(name || '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '-');
   if (!safe) throw new Error('Valid plugin name is required');
   const pDir = path.join(EXTENSIONS_DIR, 'plugins', safe);
+  if (!Array.isArray(tools) || tools.some(id => !catalog.some(t => t.id === id))) throw new Error('Invalid plugin tools');
+  if (fs.existsSync(pDir)) throw new Error('Choose a new plugin name');
   fs.mkdirSync(pDir, { recursive: true });
   const manifest = {
+    tools: [...new Set(tools)],
     name: safe,
     version: '1.0.0',
     description: description || 'Custom modular plugin bundle',
@@ -518,27 +524,25 @@ export async function runLifecycleHooks(eventName, payload, onHookEvent) {
     // Run relative hook script commands (like "node extensions/hooks/...") from USER_DATA_ROOT
     const cwd = h.command.includes('extensions/') || h.command.includes('extensions\\') ? USER_DATA_ROOT : resolveWorkspaceDir();
     const res = await new Promise((resolve) => {
-      const child = exec(
-        h.command,
-        {
-          cwd,
-          shell,
-          timeout: 5000,
-          maxBuffer: 256 * 1024,
-          windowsHide: true,
-        },
-        (err, stdout, stderr) => {
-          resolve({
-            hookName: h.name || eventName,
-            event: eventName,
-            plugin: h.plugin,
-            exitCode: err ? err.code ?? 1 : 0,
-            stdout: String(stdout || '').slice(0, 600),
-            stderr: String(stderr || '').slice(0, 600),
-            durationMs: Date.now() - start,
-          });
-        }
-      );
+      const options = { cwd, timeout: 5000, maxBuffer: 256 * 1024, windowsHide: true };
+      const finish = (err, stdout, stderr) => {
+        resolve({
+          hookName: h.name || eventName,
+          event: eventName,
+          plugin: h.plugin,
+          exitCode: err ? err.code ?? 1 : 0,
+          stdout: String(stdout || '').slice(0, 600),
+          stderr: String(stderr || '').slice(0, 600),
+          durationMs: Date.now() - start,
+        });
+      };
+      // The bundled audit hook should work on desktops without system Node.
+      const child = process.versions.electron && h.command === 'node extensions/hooks/log-audit.mjs'
+        ? execFile(process.execPath, ['extensions/hooks/log-audit.mjs'], {
+            ...options, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+          }, finish)
+        : exec(h.command, { ...options, shell }, finish);
+      child.stdin?.on('error', () => {});
       try {
         child.stdin?.write(JSON.stringify({ event: eventName, ...payload }));
         child.stdin?.end();

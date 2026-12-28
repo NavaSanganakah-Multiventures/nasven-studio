@@ -1,3 +1,4 @@
+import { activeTools, runPluginTool } from './pluginTools.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -445,7 +446,8 @@ export function getAllAvailableTools({ includeSubagents = true, readOnlyMode = f
     parameters: m.parameters,
     _mcp: m,
   }));
-  return [...base, ...mcp];
+  const bundled = activeTools(discoverAll().plugins).map(({ name, description, parameters }) => ({ name, description, parameters }));
+  return [...base, ...bundled, ...mcp];
 }
 
 export async function executeTool(name, args = {}, context = {}) {
@@ -460,6 +462,14 @@ export async function executeTool(name, args = {}, context = {}) {
     throw new Error(
       `Tool "${name}" is blocked in read-only mode. Switch mode to Code or Debug to modify files or run commands.`
     );
+  }
+
+  if (name.startsWith('plugin_')) {
+    return runPluginTool(name, args, discoverAll().plugins, {
+      files: () => listWorkspaceFiles('.', 500),
+      search: query => executeTool('search_files', { query }, context),
+      changes: getWorkspaceGitDiff,
+    });
   }
 
   // Dynamic MCP tool dispatch (longest known server prefix wins — names may contain underscores)

@@ -84,7 +84,7 @@ import {
   writeWorkspaceFileRaw,
 } from './tools.js';
 
-const app = express();
+export const app = express();
 const PORT = Number(process.env.PORT || 4100);
 
 // Restrict CORS strictly to local loopback origins to prevent drive-by CSRF from external websites
@@ -316,6 +316,7 @@ app.post('/api/tasks/:id/kill', (req, res) => {
 app.get('/api/customizations', (_req, res) => {
   res.json({
     ...discoverAll(),
+    cloudRuntime: process.env.NASVEN_RUNTIME === 'cloud',
     editableHooks: getEditableHooksConfig(),
     editableMcp: getEditableMcpConfig(),
     hookEvents: getHookEvents(),

@@ -1,3 +1,4 @@
+import { pluginReport } from './pluginTools.js';
 import { discoverAll } from './customizations.js';
 import { getAllConnectedMcpTools } from './mcpClient.js';
 import {
@@ -404,7 +405,7 @@ async function callOllama({ settings, systemPrompt, messages, tools, signal }) {
 }
 
 /* -------------------- BUILT-IN LOCAL DEMO AGENT -------------------- */
-function callDemoAgent({ messages }) {
+function callDemoAgent({ messages, tools = [] }) {
   // Find latest user message and how many tool turns happened after it
   let lastUserIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -420,6 +421,21 @@ function callDemoAgent({ messages }) {
 
   const discovered = discoverAll();
   const mcpTools = getAllConnectedMcpTools();
+
+  const command = userText.match(/^use\s+(plugin_[a-z_]+)(?:\s*:\s*(.+))?$/i);
+  const requested = command?.[1].toLowerCase();
+  if (requested) {
+    if (!tools.some(t => t.name === requested)) return { text: 'This plugin tool is unavailable. Check Plugins.', toolCalls: [] };
+    const query = requested === 'plugin_impact_scan' ? command[2]?.trim() : undefined;
+    if (requested === 'plugin_impact_scan' && !query) {
+      return { text: 'Specify a search term, for example plugin_impact_scan: render', toolCalls: [] };
+    }
+    if (!step) return { text: '', toolCalls: [{ id: 'demo_' + requested, name: requested, args: query ? { query } : {} }] };
+    const result = toolsAfter.find(t => t.name === requested);
+    if (!result) return { text: 'No result received.', toolCalls: [] };
+    const summary = pluginReport(requested, JSON.parse(result.content));
+    return { text: summary + '\n\n```json\n' + result.content + '\n```', toolCalls: [] };
+  }
 
   // Case 0: Explicit @skill-name invocation (progressive disclosure!)
   const mentionMatch = userText.match(/@([a-z0-9_-]+)/i);
