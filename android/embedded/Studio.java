@@ -68,7 +68,7 @@ public final class Studio extends Activity {
                     status.setText(online?"Running locally":Engine.working?"Starting workspace…":"Runtime offline");
                     launch.setText(online?"Open Studio":Engine.working?"Setting up…":"Set up & open Studio");
                     launch.setEnabled(!Engine.working||online);
-                    stop.setVisibility(online?View.VISIBLE:View.GONE);
+                    stop.setVisibility(online||Engine.working?View.VISIBLE:View.GONE);
                     detail.setText(Engine.output);
                 }
             }else if(Engine.endpoint.isEmpty())closeBrowser();

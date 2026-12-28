@@ -22,7 +22,8 @@ test('bundled tools work in a fresh cloud workspace and respect read-only mode',
   assert.equal((await executeTool('plugin_change_report', {}, options)).ok, true);
   await assert.rejects(executeTool('plugin_impact_scan', {}, options), /symbol/);
   const matches = await executeTool('plugin_impact_scan', {query:'name'}, options);
-  assert.ok(matches.references['package.json']);
+  assert.ok(matches.references['package.json'][0].line > 0);
+  assert.match(matches.references['package.json'][0].text, /name/);
 });
 
 test('bundles deduplicate tools and reject unknown operations or disabled calls', async () => {
@@ -47,9 +48,12 @@ test('demo agent executes a selected plugin through chat and returns a result', 
       signal: AbortSignal.timeout(10000),
     });
     const conv = await (await post('', {})).json();
+    const question = await (await post('/' + conv.id + '/chat', { message: 'What does plugin_project_map do?' })).text();
+    assert.doesNotMatch(question, /demo_plugin_project_map/);
     const stream = await (await post('/' + conv.id + '/chat', { message: 'Use plugin_project_map' })).text();
     assert.match(stream, /event: done/);
     assert.match(stream, /fileCount/);
+    assert.match(stream, /Found [0-9]+ files in the scanned entries/);
     assert.match(stream, /demo_plugin_project_map/);
   } finally {
     stopAllServices();

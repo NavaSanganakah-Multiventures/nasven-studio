@@ -33,9 +33,9 @@ export async function runPluginTool(name, args, plugins, { files, search, change
       if (!query) throw new Error('Provide a symbol or search term');
       const { matches } = await search(query);
       const groups = new Map();
-      for (const { path, line } of matches) {
+      for (const { path, line, text } of matches) {
         if (!groups.has(path)) groups.set(path, []);
-        groups.get(path).push(line);
+        groups.get(path).push({ line, text });
       }
       return { ok: true, query, references: Object.fromEntries(groups), scope: 'First 60 matches in up to 400 entries, files up to 300 KB' };
     }
@@ -52,5 +52,26 @@ export async function runPluginTool(name, args, plugins, { files, search, change
       return { ...result, fileCount: paths.length, directories: counts(p => p.includes('/') ? p.split('/')[0] : '.'),
         extensions: counts(p => p.match(/\.([^./]+)$/)?.[1] || '(none)') };
     }
+  }
+}
+
+// Keep spoken replies useful even when the renderer hides fenced JSON from TTS.
+export function pluginReport(name, result) {
+  if (!result?.ok) return 'The tool did not complete. See the activity panel for details.';
+  switch (name) {
+    case 'plugin_project_map':
+      return `Found ${result.fileCount} files in the scanned entries, including ${result.testCount} test or configuration files.`;
+    case 'plugin_test_map':
+      return `Found ${result.testCount} test or configuration files in the scanned entries.`;
+    case 'plugin_change_report':
+      return result.isGitRepo
+        ? `Git reports ${result.limited ? 'at least ' : ''}${result.status.length} changed paths.`
+        : 'Git status is unavailable for this workspace.';
+    case 'plugin_runtime_info':
+      return `Node ${result.node} runs on ${result.platform}, ${result.arch}.`;
+    case 'plugin_impact_scan':
+      return `Found matches in ${Object.keys(result.references).length} files within the search limit.`;
+    default:
+      return 'Tool finished. See the results in chat.';
   }
 }

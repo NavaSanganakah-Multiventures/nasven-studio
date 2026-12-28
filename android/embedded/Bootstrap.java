@@ -12,9 +12,11 @@ final class Bootstrap {
             while((n=in.read(buf))!=-1)out.write(buf,0,n);
         }
     }
-    static void unpack(InputStream asset,File files)throws IOException{
+    static void unpack(InputStream asset,File files,String revision)throws IOException{
         File prefix=new File(files,"usr");
-        if(new File(prefix,".nasven-installed").isFile())return;
+        Path marker=prefix.toPath().resolve(".nasven-installed");
+        byte[] version=revision.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if(Files.isRegularFile(marker)&&java.util.Arrays.equals(version,Files.readAllBytes(marker)))return;
         Path stage=Files.createTempDirectory(files.toPath(),"bootstrap-");
         try(ZipInputStream input=new ZipInputStream(new BufferedInputStream(asset))){
             ZipEntry entry;
@@ -41,7 +43,17 @@ final class Bootstrap {
         }
         for(String bin:new String[]{"bash","apt-get","dpkg","nasven-dpkg","sh"})
             if(!Files.isExecutable(stage.resolve("bin/"+bin)))throw new IOException("Missing "+bin);
-        Files.createFile(stage.resolve(".nasven-installed"));
-        Files.move(stage,prefix.toPath(),StandardCopyOption.ATOMIC_MOVE);
+        Files.write(stage.resolve(".nasven-installed"),version);
+        // Preserve any packages and settings installed into the previous prefix.
+        Path target=prefix.toPath();
+        Path backup=target.resolveSibling("usr-backup-"+java.util.UUID.randomUUID());
+        boolean upgrading=Files.exists(target);
+        if(upgrading)Files.move(target,backup,StandardCopyOption.ATOMIC_MOVE);
+        try{
+            Files.move(stage,target,StandardCopyOption.ATOMIC_MOVE);
+        }catch(IOException failure){
+            if(upgrading)Files.move(backup,target,StandardCopyOption.ATOMIC_MOVE);
+            throw failure;
+        }
     }
 }

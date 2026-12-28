@@ -311,8 +311,8 @@ export default function ChatView({
                   <button
                     key={p.title}
                     type="button"
-                    className="prompt-card" disabled={isRunning || !modes.some(m => m.id === p.mode)}
-                    onClick={() => { if (!input.trim()) setInput(p.prompt); onModeChange?.(p.mode); setShowSlash(false); setMentionQuery(null); inputRef.current?.focus(); }}
+                    className="prompt-card" disabled={!!input.trim() || isRunning || !modes.some(m => m.id === p.mode)}
+                    onClick={() => { setInput(p.prompt); onModeChange?.(p.mode); setShowSlash(false); setMentionQuery(null); inputRef.current?.focus(); }}
                   >
                     <strong>
                       {p.icon} {p.title}

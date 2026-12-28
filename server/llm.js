@@ -1,3 +1,4 @@
+import { pluginReport } from './pluginTools.js';
 import { discoverAll } from './customizations.js';
 import { getAllConnectedMcpTools } from './mcpClient.js';
 import {
@@ -421,16 +422,19 @@ function callDemoAgent({ messages, tools = [] }) {
   const discovered = discoverAll();
   const mcpTools = getAllConnectedMcpTools();
 
-  const requested = userText.match(/\b(plugin_[a-z_]+)\b/i)?.[1].toLowerCase();
+  const command = userText.match(/^use\s+(plugin_[a-z_]+)(?:\s*:\s*(.+))?$/i);
+  const requested = command?.[1].toLowerCase();
   if (requested) {
     if (!tools.some(t => t.name === requested)) return { text: 'This plugin tool is unavailable. Check Plugins.', toolCalls: [] };
-    const query = userText.match(/plugin_impact_scan\s*:\s*([^\n]+)/i)?.[1]?.trim();
+    const query = requested === 'plugin_impact_scan' ? command[2]?.trim() : undefined;
     if (requested === 'plugin_impact_scan' && !query) {
       return { text: 'Specify a search term, for example plugin_impact_scan: render', toolCalls: [] };
     }
     if (!step) return { text: '', toolCalls: [{ id: 'demo_' + requested, name: requested, args: query ? { query } : {} }] };
     const result = toolsAfter.find(t => t.name === requested);
-    return { text: result ? '### ' + requested + '\n\n```json\n' + result.content + '\n```' : 'No result received.', toolCalls: [] };
+    if (!result) return { text: 'No result received.', toolCalls: [] };
+    const summary = pluginReport(requested, JSON.parse(result.content));
+    return { text: summary + '\n\n```json\n' + result.content + '\n```', toolCalls: [] };
   }
 
   // Case 0: Explicit @skill-name invocation (progressive disclosure!)

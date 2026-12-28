@@ -36,7 +36,10 @@ public final class Engine extends Service {
             if(!java.nio.file.Files.isSameFile(getFilesDir().toPath(),new File(FILES).toPath()))
                 throw new IOException("Install in the primary phone profile.");
             File home=new File(FILES,"home");home.mkdirs();
-            try(InputStream in=getAssets().open("termux.zip")){Bootstrap.unpack(in,new File(FILES));}
+            try(InputStream in=getAssets().open("termux.zip");
+                BufferedReader id=new BufferedReader(new InputStreamReader(getAssets().open("bootstrap.id")))){
+                Bootstrap.unpack(in,new File(FILES),id.readLine());
+            }
             File assets=getCacheDir();
             for(String name:new String[]{"setup.sh","studio.tar.gz","main.mjs"}){
                 try(InputStream in=getAssets().open(name)){Bootstrap.copy(in,new File(assets,name));}

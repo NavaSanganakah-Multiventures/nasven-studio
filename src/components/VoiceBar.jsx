@@ -9,6 +9,7 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
   draft.current = input;
   const mic = useRef(null);
   const spoken = useRef(report);
+  const activeSpeech = useRef(null);
   const [lang, language] = useState('hi-IN');
   const [skill, selectSkill] = useState('');
   const [auto, handsFree] = useState(false);
@@ -26,11 +27,15 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
   }
   function play(text) {
     if (!synth || !text) return;
+    activeSpeech.current = null;
     synth.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = lang;
-    utterance.onend = () => speak(false);
+    activeSpeech.current = utterance;
+    utterance.onend = () => { if (activeSpeech.current === utterance) { activeSpeech.current = null; speak(false); } };
     utterance.onerror = e => {
+      if (activeSpeech.current !== utterance) return;
+      activeSpeech.current = null;
       speak(false);
       if (!['canceled', 'interrupted'].includes(e.error)) show('Audio unavailable. Read the report in chat.');
     };
@@ -39,6 +44,7 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
   }
   useEffect(() => () => {
     cancel();
+    activeSpeech.current = null;
     synth?.cancel();
   }, []);
   useEffect(() => { if (busy) cancel(); }, [busy]);
@@ -49,6 +55,8 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
   }, [report]);
 
   function start() {
+    activeSpeech.current = null;
+    activeSpeech.current = null;
     synth?.cancel();
     speak(false);
     show('');
@@ -90,7 +98,7 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
       <option value="">Auto skill</option>{enabled.map(s => <option key={s.name} value={s.name}>@{s.name}</option>)}
     </select>}
     {Recognition && <label><input type="checkbox" disabled={listening} checked={auto} onChange={e => { handsFree(e.target.checked); if (e.target.checked && synth) readBack(true); }}/> Auto-send</label>}
-    {synth && <label><input type="checkbox" checked={audio} onChange={e => { readBack(e.target.checked); if (!e.target.checked) { synth.cancel(); speak(false); } }}/> Speak reports</label>}
+    {synth && <label><input type="checkbox" checked={audio} onChange={e => { readBack(e.target.checked); if (e.target.checked) play(report?.text); else { synth.cancel(); speak(false); } }}/> Speak reports</label>}
     {synth && (speaking || report?.text) && <button type="button" className="pill pill-btn" disabled={listening}
       onClick={() => { if (speaking) { synth.cancel(); speak(false); } else play(report.text); }}>
       <Volume2 size={13}/> {speaking ? 'Stop audio' : 'Replay'}

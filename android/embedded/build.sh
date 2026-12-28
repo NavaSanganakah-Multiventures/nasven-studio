@@ -8,6 +8,7 @@ mkdir -p "$out"/{classes,res/drawable-nodpi,res/xml,assets,dex}
 cp ../build/icon.png "$out/res/drawable-nodpi/icon.png"
 cp network.xml "$out/res/xml/"
 python3 embedded/bootstrap.py "${BOOTSTRAP:?}" "$out/assets/termux.zip"
+sha256sum "$BOOTSTRAP" embedded/bootstrap.py embedded/dpkg.sh | cut -d' ' -f1 | sha256sum | cut -d' ' -f1 > "$out/assets/bootstrap.id"
 offset=$(awk '/^__NASVEN_ARCHIVE__$/ {print NR+1;exit}' "${INSTALLER:?}")
 tail -n +"$offset" "$INSTALLER" > "$out/assets/studio.tar.gz"
 tar -tzf "$out/assets/studio.tar.gz" >/dev/null

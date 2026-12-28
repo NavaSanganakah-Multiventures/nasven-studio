@@ -18,7 +18,18 @@ for arg in "$@"; do
     fi
     # Patch absolute prefix references only. Keep archives, keyrings and Java packages intact.
     find "$dir" -type f ! -name '*.jar' ! -name '*.zip' ! -name '*.apk' ! -name '*.dex' ! -name '*.gpg' ! -name '*.whl' \
-      -exec sed -i 's|/data/data/com\.termux|/data/data/app.nasven|g' {} +
+      -exec bash -c 'grep -alFZ /data/data/com.termux "$@" || [[ $? == 1 ]]' _ {} + > "$tmp/matches"
+    while IFS= read -r -d '' file; do
+        if grep -Iq . "$file"; then
+            sed -i 's|/data/data/com\.termux|/data/data/app.nasven|g' "$file"
+        else
+            # ELF RUNPATHs must move too. Write exactly 10 bytes per match, preserving all other bytes.
+            grep -aobF '/data/data/com.termux' "$file" > "$tmp/offsets"
+            while IFS=: read -r offset _; do
+                printf %s app.nasven | dd of="$file" bs=1 seek="$((offset + 11))" conv=notrunc status=none
+            done < "$tmp/offsets"
+        fi
+    done < "$tmp/matches"
     while IFS= read -r -d '' link; do
         target=$(readlink "$link")
         if [[ "$target" == /data/data/com.termux/* ]]; then

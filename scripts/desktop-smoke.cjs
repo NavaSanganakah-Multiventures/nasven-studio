@@ -36,7 +36,7 @@ app.once('browser-window-created', (_, win) => {
       await evaluate("Array.from(document.querySelectorAll('.plugin-tools button')).find(b=>b.textContent.trim()==='project map').click()");
       await waitFor("document.querySelector('#chat-send-btn')?.disabled === false");
       await evaluate("document.querySelector('#chat-send-btn').click()");
-      await waitFor("document.body.innerText.includes('fileCount')");
+      await waitFor("document.body.innerText.includes('fileCount') && document.body.innerText.includes('Turn ended') && !document.querySelector('.btn-danger')");
       console.log('Desktop smoke passed: preload, isolated profile, agent menu, plugin tool and completed demo turn');
       clearTimeout(timer);
       app.quit();
