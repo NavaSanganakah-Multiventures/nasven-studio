@@ -15,7 +15,7 @@ public final class Engine extends Service {
     private static final String USR=FILES+"/usr";
     private void log(String s){
         output=output+"\n"+s;
-        if(output.length()>1800)output=output.substring(output.length()-1800);
+        if(output.length()>12000)output=output.substring(output.length()-12000);
     }
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent intent,int flags,int id){
@@ -61,18 +61,23 @@ public final class Engine extends Service {
             if(stopping)return;
             process=pb.start();
             if(stopping)process.destroy();
-            try(BufferedReader r=new BufferedReader(new InputStreamReader(process.getInputStream()))){
+            File logFile=new File(FILES,"setup.log");
+            try(BufferedReader r=new BufferedReader(new InputStreamReader(process.getInputStream()));
+                PrintWriter fullLog=new PrintWriter(new BufferedWriter(new FileWriter(logFile,false)),true)){
                 String line;
                 while((line=r.readLine())!=null){
                     if(line.matches("NASVEN_READY [0-9]+ [0-9a-f]{64}")){
                         String[] parts=line.split(" ");
                         cookie=parts[2];endpoint="http://127.0.0.1:"+parts[1];
                         log("Studio is online.");
-                    }else if(endpoint.isEmpty())log(line);
+                    }else if(endpoint.isEmpty()){
+                        fullLog.println(line);
+                        log(line);
+                    }
                 }
             }
             int code=process.waitFor();
-            if(!stopping)log("Stopped with status "+code+". Check connectivity and retry.");
+            if(!stopping)log("Stopped with status "+code+". Copy setup log to identify the cause.");
         }catch(Exception e){log("Could not start: "+e.getMessage());}
         finally{
             if(process!=null&&process.isAlive())process.destroy();

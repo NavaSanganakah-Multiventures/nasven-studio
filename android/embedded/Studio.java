@@ -55,6 +55,17 @@ public final class Studio extends Activity {
         });
         stop=action("Stop runtime",0xff253049,Color.WHITE);
         stop.setOnClickListener(v->{pending=false;stopService(new Intent(this,Engine.class));});
+        Button copyLog=action("Copy setup log",0xff253049,Color.WHITE);
+        copyLog.setOnClickListener(v->{
+            String report=Engine.output;
+            try{
+                java.io.File file=new java.io.File(getFilesDir(),"setup.log");
+                if(file.isFile())report=new String(java.nio.file.Files.readAllBytes(file.toPath()),java.nio.charset.StandardCharsets.UTF_8);
+            }catch(Exception e){report=report+"\nCould not read full log: "+e.getMessage();}
+            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Nasven setup log",report));
+            Toast.makeText(this,"Setup log copied",Toast.LENGTH_SHORT).show();
+        });
         status=text("",16,0xff69e7c4);
         detail=text("",12,0xffc0cadf);detail.setTypeface(Typeface.MONOSPACE);
         text("This build stores files privately. Back up projects before uninstalling.",13,0xff9eabc4);
