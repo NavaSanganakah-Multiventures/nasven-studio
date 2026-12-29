@@ -31,3 +31,17 @@ chmod +x "$PREFIX/bin/dpkg"
 sha256sum "$root/tool.deb" > "$root/digest"
 bash dpkg.sh --unpack "$root/tool.deb"
 sha256sum -c "$root/digest"
+export NASVEN_DPKG_SOURCE="$PWD/dpkg.sh"
+cat > "$PREFIX/bin/nasven-dpkg" <<'SHIM'
+#!/usr/bin/env bash
+exec bash "$NASVEN_DPKG_SOURCE" "$@"
+SHIM
+chmod +x "$PREFIX/bin/nasven-dpkg"
+printf '%s\n' "$root/tool.deb" | bash prepare-debs.sh
+if sha256sum -c "$root/digest" >/dev/null 2>&1; then
+  echo 'APT hook left the original Termux archive unchanged' >&2
+  exit 1
+fi
+dpkg-deb -x "$root/tool.deb" "$root/prepared"
+test -x "$root/prepared/data/data/app.nasven/files/usr/bin/tool"
+test ! -e "$root/prepared/data/data/com.termux"

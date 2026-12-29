@@ -18,10 +18,15 @@ with ZipFile(source) as src, ZipFile(dest,'w',ZIP_DEFLATED) as out:
         if path.suffix not in ('.zip','.apk','.jar','.dex','.gpg','.whl'):
             data=data.replace(old,new)
         out.writestr(file.filename,data)
-    out.writestr('etc/apt/apt.conf.d/99nasven',b'Dir::Bin::dpkg "' +new+b'/files/usr/bin/nasven-dpkg";\n')
+    out.writestr('etc/apt/apt.conf.d/99nasven',
+        b'Dir::Bin::dpkg "' +new+b'/files/usr/bin/nasven-dpkg";\n'
+        b'DPkg::Pre-Install-Pkgs { "' +new+b'/files/usr/bin/nasven-prepare-debs"; };\n')
     out.writestr('bin/nasven-dpkg',open('embedded/dpkg.sh','rb').read())
+    out.writestr('bin/nasven-prepare-debs',open('embedded/prepare-debs.sh','rb').read())
 with ZipFile(dest) as z:
     assert z.testzip() is None
     for name in ['bin/apt-get','bin/dpkg','bin/bash','bin/pkg']:
         assert new in z.read(name) and old not in z.read(name)
+    assert b'DPkg::Pre-Install-Pkgs' in z.read('etc/apt/apt.conf.d/99nasven')
+    assert z.read('bin/nasven-prepare-debs').startswith(b'#!/data/data/app.nasven/')
     print('Verified',len(z.namelist()),'entries')
