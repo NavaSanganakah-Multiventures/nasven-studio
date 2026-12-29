@@ -119,5 +119,12 @@ public final class Studio extends Activity {
     private void closeBrowser(){
         WebView old=browser;browser=null;screen();if(old!=null)old.destroy();
     }
-    @Override public void onBackPressed(){if(browser!=null)closeBrowser();else super.onBackPressed();}
+    @Override public void onBackPressed(){
+        if(browser==null){super.onBackPressed();return;}
+        WebBackForwardList history=browser.copyBackForwardList();
+        int previous=history.getCurrentIndex()-1;
+        WebHistoryItem item=previous>=0?history.getItemAtIndex(previous):null;
+        if(item!=null&&!Engine.endpoint.isEmpty()&&item.getUrl().startsWith(Engine.endpoint+"/"))browser.goBack();
+        else closeBrowser();
+    }
 }
