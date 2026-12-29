@@ -19,6 +19,7 @@ export NPM_CONFIG_CACHE=${NPM_CONFIG_CACHE:-"$repo/../.npm-cache"}
 export NASVEN_SIGNING_KEYSTORE="$keystore"
 export NASVEN_SIGNING_PASSWORD_FILE="$password_file"
 export OUT=$(mktemp -d)
+trap 'rm -rf -- "$OUT"' EXIT
 export INSTALLER="$OUT/studio.sh"
 export BOOTSTRAP=${BOOTSTRAP:-"$repo/../apkbuild/bootstrap.zip"}
 if [[ ! -f "$BOOTSTRAP" ]]; then
