@@ -38,12 +38,13 @@ const STATUS_REASONS = {
 export class ProviderHttpError extends Error {
   constructor(label, status, detail = {}) {
     const reason = STATUS_REASONS[status] || 'Provider request failed';
-    super(`${label} API HTTP ${status}: ${reason}${detail.code ? ' (' + detail.code + ')' : ''}${detail.retryAfter ? '; retry after ' + detail.retryAfter : ''}`);
+    super(`${label} API HTTP ${status}: ${reason}${detail.code ? ' (' + detail.code + ')' : ''}${detail.hint ? '; ' + detail.hint : ''}${detail.retryAfter ? '; retry after ' + detail.retryAfter : ''}`);
     this.name = 'ProviderHttpError';
     this.status = status;
     this.reason = reason;
     this.code = detail.code || null;
     this.retryAfter = detail.retryAfter || null;
+    this.hint = detail.hint || null;
   }
 }
 
@@ -51,6 +52,7 @@ export class ProviderHttpError extends Error {
 // echo credentials, request data or workspace content. Use bounded error codes.
 export async function providerHttpError(label, response) {
   let code = null;
+  let hint = null;
   try {
     const body = await response.json();
     const raw = body?.error?.code ?? body?.error?.status ?? body?.error?.type ?? body?.code;
@@ -59,10 +61,17 @@ export async function providerHttpError(label, response) {
       'authentication_error', 'permission_denied', 'invalid_request_error', 'server_error', 'overloaded_error',
       'resource_exhausted', 'not_found', 'unavailable', 'deadline_exceeded', 'invalid_argument', 'unauthenticated']);
     if (typeof raw === 'string' && safeCodes.has(raw.toLowerCase())) code = raw;
+    if (label === 'Gemini' && response.status === 400) {
+      const message = String(body?.error?.message || '').toLowerCase();
+      if (/thought.?signature/.test(message)) hint = 'Conversation signature rejected; start a new conversation.';
+      else if (/function|tool|schema|unknown name/.test(message)) hint = 'Tool declaration rejected; test the model and tools in Settings.';
+      else if (/model/.test(message)) hint = 'Model request rejected; choose an ID from the live Gemini model list.';
+      else hint = 'Test the selected model in Settings to isolate the request.';
+    }
   } catch {}
   const rawRetry = response.headers.get('retry-after') || '';
   const retryAfter = /^\d{1,8}$/.test(rawRetry) ? rawRetry + 's' : null;
-  return new ProviderHttpError(label, response.status, { code, retryAfter });
+  return new ProviderHttpError(label, response.status, { code, hint, retryAfter });
 }
 
 export function readFallbackConfig(settings) {

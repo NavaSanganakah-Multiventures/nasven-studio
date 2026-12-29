@@ -300,7 +300,7 @@ export default function SettingsBrandView({ brand, settings, onBrandSaved, onSet
             <div className="row-gap">
               <button type="button" className="btn-secondary" onClick={handleTestProvider} disabled={testing}>
                 {testing ? <RefreshCw size={13} className="spin" /> : <PlugZap size={13} />}
-                Test &amp; Fetch Models
+                {cfg.provider === 'gemini' ? 'Test Model & Tools' : 'Test & Fetch Models'}
               </button>
               <button type="submit" className="btn-primary auto">
                 <Save size={13} /> Save Settings

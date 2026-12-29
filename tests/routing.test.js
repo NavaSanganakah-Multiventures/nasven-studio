@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createRoutingState, normalizeFallbackRoutes, ProviderHttpError, providerHttpError, readFallbackConfig, runWithFallback } from '../server/routing.js';
-import { callLLM } from '../server/llm.js';
+import { callLLM, toGeminiSchema } from '../server/llm.js';
 import { validateCloudflareBaseUrl } from '../server/providers.js';
 
 const settings = {
@@ -91,4 +91,35 @@ test('provider errors retain safe code and retry-after, not arbitrary upstream t
   assert.equal(error.retryAfter, '30s');
   assert.doesNotMatch(error.message, /private fixture/);
   assert.match(error.message, /429.*rate_limit_exceeded/);
+});
+
+test('Gemini tool schemas drop unsupported JSON Schema fields', async () => {
+  assert.deepEqual(toGeminiSchema({ type: 'object', additionalProperties: false,
+    properties: { query: { type: 'string', minLength: 1 }, options: { type: 'array', items: { type: 'integer', minimum: 1 } } },
+    required: ['query'] }), {
+    type: 'object', properties: { query: { type: 'string' }, options: { type: 'array', items: { type: 'integer' } } },
+    required: ['query'],
+  });
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (_url, options) => {
+      const declaration = JSON.parse(options.body).tools[0].functionDeclarations[0];
+      assert.equal(declaration.parameters.properties.query.minLength, undefined);
+      assert.equal(declaration.parameters.additionalProperties, undefined);
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] }));
+    };
+    const result = await callLLM({ settings: { provider: 'gemini', model: 'test-model', apiKeys: { gemini: 'fixture' } },
+      systemPrompt: 'test', messages: [{ role: 'user', content: 'OK?' }],
+      tools: [{ name: 'plugin_impact_scan', description: 'test', parameters: { type: 'object',
+        properties: { query: { type: 'string', minLength: 1 } }, additionalProperties: false } }] });
+    assert.equal(result.text, 'OK');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Gemini 400 hints are categorized without revealing upstream text', async () => {
+  const error = await providerHttpError('Gemini', new Response(JSON.stringify({ error: {
+    code: 'INVALID_ARGUMENT', message: 'Unknown name "minLength" in functionDeclarations; private fixture',
+  } }), { status: 400 }));
+  assert.match(error.message, /Tool declaration rejected/);
+  assert.doesNotMatch(error.message, /minLength|private fixture/);
 });

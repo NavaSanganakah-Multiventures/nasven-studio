@@ -1,14 +1,21 @@
 package app.nasven;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.net.Uri;
 import android.os.*;
+import android.provider.Settings;
+import android.speech.RecognizerIntent;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
 import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
+import org.json.JSONObject;
 
 public final class Studio extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -17,6 +24,10 @@ public final class Studio extends Activity {
     private Button launch,stop;
     private WebView browser;
     private boolean pending;
+    private PermissionRequest pendingWebMic;
+    private boolean nativeSpeechPending;
+    private String speechLanguage="hi-IN";
+    private static final int MIC_PERMISSION=71, SPEECH_RESULT=72;
     private int px(int dp){return Math.round(dp*getResources().getDisplayMetrics().density);}
     private TextView text(String title,int size,int color){
         TextView v=new TextView(this);v.setText(title);v.setTextSize(size);v.setTextColor(color);
@@ -95,7 +106,22 @@ public final class Studio extends Activity {
         browser=new WebView(this);
         WebSettings s=browser.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);
-        browser.setWebChromeClient(new WebChromeClient());
+        browser.addJavascriptInterface(new VoiceBridge(),"NasvenAndroid");
+        browser.setWebChromeClient(new WebChromeClient(){
+            @Override public void onPermissionRequest(PermissionRequest request){
+                runOnUiThread(()->{
+                    if(!request.getOrigin().toString().equals(base)||
+                       !java.util.Arrays.asList(request.getResources()).contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)){
+                        request.deny();return;
+                    }
+                    pendingWebMic=request;
+                    requestMicrophone();
+                });
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest request){
+                if(pendingWebMic==request)pendingWebMic=null;
+            }
+        });
         browser.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){
                 String url=request.getUrl().toString();
@@ -116,7 +142,78 @@ public final class Studio extends Activity {
             else if(browser!=null){closeBrowser();Engine.output="Could not open private session.";}
         });
     }
+    public final class VoiceBridge {
+        @JavascriptInterface public void startSpeech(String language){
+            runOnUiThread(()->{
+                if(browser==null||Engine.endpoint.isEmpty()||nativeSpeechPending)return;
+                speechLanguage="en-IN".equals(language)?"en-IN":"hi-IN";
+                nativeSpeechPending=true;
+                requestMicrophone();
+            });
+        }
+    }
+    private void requestMicrophone(){
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
+            microphoneGranted();return;
+        }
+        if(shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)){
+            new AlertDialog.Builder(this).setTitle("Microphone access")
+                .setMessage("Allow microphone access to speak to Nasven Studio.")
+                .setPositiveButton("Ask again",(dialog,which)->requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC_PERMISSION))
+                .setNegativeButton("Cancel",(dialog,which)->microphoneDenied()).show();
+        }else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MIC_PERMISSION);
+    }
+    private void microphoneGranted(){
+        if(pendingWebMic!=null){
+            pendingWebMic.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            pendingWebMic=null;
+        }
+        if(nativeSpeechPending)startRecognizer();
+    }
+    private void microphoneDenied(){
+        if(pendingWebMic!=null){pendingWebMic.deny();pendingWebMic=null;}
+        if(nativeSpeechPending){nativeSpeechPending=false;sendSpeechResult("","not-allowed");}
+    }
+    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(requestCode,permissions,results);
+        if(requestCode!=MIC_PERMISSION)return;
+        if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED){microphoneGranted();return;}
+        microphoneDenied();
+        if(!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)){
+            new AlertDialog.Builder(this).setTitle("Microphone permission blocked")
+                .setMessage("Android is not showing the permission dialog. Open app settings to allow the microphone.")
+                .setPositiveButton("Open settings",(dialog,which)->{
+                    Intent i=new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()));
+                    startActivity(i);
+                }).setNegativeButton("Later",null).show();
+        }
+    }
+    private void startRecognizer(){
+        nativeSpeechPending=false;
+        try{
+            Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,speechLanguage);
+            i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1);
+            startActivityForResult(i,SPEECH_RESULT);
+        }catch(Exception e){sendSpeechResult("","recognizer-unavailable");}
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode!=SPEECH_RESULT)return;
+        ArrayList<String> words=data==null?null:data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        if(resultCode==RESULT_OK&&words!=null&&!words.isEmpty())sendSpeechResult(words.get(0),"");
+        else sendSpeechResult("","cancelled");
+    }
+    private void sendSpeechResult(String text,String error){
+        if(browser==null||Engine.endpoint.isEmpty())return;
+        String script="window.dispatchEvent(new CustomEvent('nasven:native-speech',{detail:{text:"+
+            JSONObject.quote(text)+",error:"+JSONObject.quote(error)+"}}))";
+        browser.evaluateJavascript(script,null);
+    }
     private void closeBrowser(){
+        if(pendingWebMic!=null){pendingWebMic.deny();pendingWebMic=null;}
+        nativeSpeechPending=false;
         WebView old=browser;browser=null;screen();if(old!=null)old.destroy();
     }
     @Override public void onBackPressed(){

@@ -47,6 +47,31 @@ function toJsonSchemaProps(schema) {
   return schema;
 }
 
+// Gemini's function parameters accept a smaller schema than plugin/MCP JSON Schema.
+// Drop validation keywords such as minLength and additionalProperties that can
+// make an otherwise valid generateContent request fail with HTTP 400.
+export function toGeminiSchema(schema, depth = 0) {
+  if (!schema || typeof schema !== 'object' || depth > 8) return { type: 'string' };
+  const rawType = Array.isArray(schema.type) ? schema.type.find(t => t !== 'null') : schema.type;
+  const type = ['string', 'number', 'integer', 'boolean', 'array', 'object'].includes(rawType)
+    ? rawType : schema.properties ? 'object' : schema.items ? 'array' : 'string';
+  const result = { type };
+  if (typeof schema.description === 'string') result.description = schema.description;
+  if (Array.isArray(schema.enum) && schema.enum.length && schema.enum.every(v => typeof v === 'string')) {
+    result.enum = schema.enum;
+  }
+  if (type === 'array') result.items = toGeminiSchema(schema.items || { type: 'string' }, depth + 1);
+  if (type === 'object') {
+    result.properties = Object.fromEntries(Object.entries(schema.properties || {})
+      .filter(([name, value]) => name && value && typeof value === 'object')
+      .map(([name, value]) => [name, toGeminiSchema(value, depth + 1)]));
+    const required = (Array.isArray(schema.required) ? schema.required : [])
+      .filter(name => Object.hasOwn(result.properties, name));
+    if (required.length) result.required = required;
+  }
+  return result;
+}
+
 function combineSignal(userSignal, timeoutMs = 120000) {
   const timeout = AbortSignal.timeout(timeoutMs);
   if (!userSignal) return timeout;
@@ -127,7 +152,7 @@ async function callGemini({ settings, systemPrompt, messages, tools, signal }) {
   const functionDeclarations = tools.map((t) => ({
     name: t.name,
     description: t.description,
-    parameters: toJsonSchemaProps(t.parameters),
+    parameters: toGeminiSchema(t.parameters),
   }));
 
   const body = {
