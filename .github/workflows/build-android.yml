@@ -46,7 +46,17 @@ jobs:
           OUT: ${{ runner.temp }}/nasven-apk
           BOOTSTRAP: ${{ runner.temp }}/bootstrap-aarch64.zip
           INSTALLER: ${{ runner.temp }}/studio.sh
+          NASVEN_KEYSTORE_BASE64: ${{ secrets.NASVEN_ANDROID_KEYSTORE_BASE64 }}
+          NASVEN_KEYSTORE_PASSWORD: ${{ secrets.NASVEN_ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          if [[ -n "$NASVEN_KEYSTORE_BASE64" || -n "$NASVEN_KEYSTORE_PASSWORD" ]]; then
+            [[ -n "$NASVEN_KEYSTORE_BASE64" && -n "$NASVEN_KEYSTORE_PASSWORD" ]] || { echo 'Both Android signing secrets are required' >&2; exit 1; }
+            umask 077
+            printf %s "$NASVEN_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/nasven-signing.p12"
+            printf %s "$NASVEN_KEYSTORE_PASSWORD" > "$RUNNER_TEMP/nasven-signing.pass"
+            export NASVEN_SIGNING_KEYSTORE="$RUNNER_TEMP/nasven-signing.p12"
+            export NASVEN_SIGNING_PASSWORD_FILE="$RUNNER_TEMP/nasven-signing.pass"
+          fi
           bash scripts/termux/package.sh "$INSTALLER"
           bash android/embedded/build.sh
           (cd android/embedded && bash tests/check-packages.sh)
@@ -60,5 +70,6 @@ jobs:
           path: |
             ${{ runner.temp }}/nasven-apk/Nasven-Embedded.apk
             ${{ runner.temp }}/nasven-apk/Nasven-Embedded.apk.sha256
+            ${{ runner.temp }}/nasven-apk/signing-status.txt
           if-no-files-found: error
           retention-days: 30
