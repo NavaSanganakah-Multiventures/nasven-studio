@@ -3,11 +3,14 @@
 set -euo pipefail
 export LC_ALL=C
 tmp=''
+current_package=''
 cleanup() { if [[ -n "$tmp" ]]; then rm -rf -- "$tmp"; fi; }
 trap cleanup EXIT
+trap 'printf "Nasven package relocation failed for %s at line %s (status %s)\n" "$current_package" "$LINENO" "$?" >&2' ERR
 args=()
 for arg in "$@"; do
     if [[ "$arg" != *.deb || ! -f "$arg" ]]; then args+=("$arg"); continue; fi
+    current_package="$arg"
     [[ -n "$tmp" ]] || tmp=$(mktemp -d)
     dir="$tmp/unpacked"
     dpkg-deb -R "$arg" "$dir" >&2
