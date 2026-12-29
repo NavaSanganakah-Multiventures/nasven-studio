@@ -9,7 +9,7 @@ class Check {
         try(InputStream in=new FileInputStream(args[1])){Bootstrap.unpack(in,base,"revision-1");}
     }
     Path usr=base.toPath().resolve("usr");
-    for(String name:new String[]{"sh","bash","apt-get","nasven-dpkg","realpath","tar","dpkg-deb","sed","env","gpgv"}){
+    for(String name:new String[]{"sh","bash","apt-get","nasven-dpkg","nasven-prepare-debs","realpath","tar","dpkg-deb","sed","env","gpgv"}){
         if(!Files.isExecutable(usr.resolve("bin/"+name)))throw new IOException(name);
     }
     Files.createFile(usr.resolve("user-package"));

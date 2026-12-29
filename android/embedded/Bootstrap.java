@@ -41,7 +41,7 @@ final class Bootstrap {
                 Files.createSymbolicLink(path,Paths.get(pair[0]));
             }
         }
-        for(String bin:new String[]{"bash","apt-get","dpkg","nasven-dpkg","sh"})
+        for(String bin:new String[]{"bash","apt-get","dpkg","nasven-dpkg","nasven-prepare-debs","sh"})
             if(!Files.isExecutable(stage.resolve("bin/"+bin)))throw new IOException("Missing "+bin);
         Files.write(stage.resolve(".nasven-installed"),version);
         // Preserve any packages and settings installed into the previous prefix.
