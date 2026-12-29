@@ -29,6 +29,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Require stable Android signing key
+        env:
+          NASVEN_KEYSTORE_BASE64: ${{ secrets.NASVEN_ANDROID_KEYSTORE_BASE64 }}
+          NASVEN_KEYSTORE_PASSWORD: ${{ secrets.NASVEN_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$NASVEN_KEYSTORE_BASE64" || -z "$NASVEN_KEYSTORE_PASSWORD" ]]; then
+            echo 'Configure both NASVEN_ANDROID_KEYSTORE_BASE64 and NASVEN_ANDROID_KEYSTORE_PASSWORD before building an installable APK.' >&2
+            exit 1
+          fi
       - name: Install Android SDK components
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
@@ -49,14 +58,12 @@ jobs:
           NASVEN_KEYSTORE_BASE64: ${{ secrets.NASVEN_ANDROID_KEYSTORE_BASE64 }}
           NASVEN_KEYSTORE_PASSWORD: ${{ secrets.NASVEN_ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [[ -n "$NASVEN_KEYSTORE_BASE64" || -n "$NASVEN_KEYSTORE_PASSWORD" ]]; then
-            [[ -n "$NASVEN_KEYSTORE_BASE64" && -n "$NASVEN_KEYSTORE_PASSWORD" ]] || { echo 'Both Android signing secrets are required' >&2; exit 1; }
-            umask 077
-            printf %s "$NASVEN_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/nasven-signing.p12"
-            printf %s "$NASVEN_KEYSTORE_PASSWORD" > "$RUNNER_TEMP/nasven-signing.pass"
-            export NASVEN_SIGNING_KEYSTORE="$RUNNER_TEMP/nasven-signing.p12"
-            export NASVEN_SIGNING_PASSWORD_FILE="$RUNNER_TEMP/nasven-signing.pass"
-          fi
+          umask 077
+          printf %s "$NASVEN_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/nasven-signing.p12"
+          printf %s "$NASVEN_KEYSTORE_PASSWORD" > "$RUNNER_TEMP/nasven-signing.pass"
+          keytool -list -storetype PKCS12 -keystore "$RUNNER_TEMP/nasven-signing.p12" -storepass:file "$RUNNER_TEMP/nasven-signing.pass" -alias nasven >/dev/null
+          export NASVEN_SIGNING_KEYSTORE="$RUNNER_TEMP/nasven-signing.p12"
+          export NASVEN_SIGNING_PASSWORD_FILE="$RUNNER_TEMP/nasven-signing.pass"
           bash scripts/termux/package.sh "$INSTALLER"
           bash android/embedded/build.sh
           (cd android/embedded && bash tests/check-packages.sh)

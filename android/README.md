@@ -31,9 +31,9 @@ java -m jdk.compiler/com.sun.tools.javac.Main -d "$OUT/check" Bootstrap.java tes
 java -cp "$OUT/check" app.nasven.Check "$OUT" "$OUT/assets/termux.zip"
 ```
 
-The build checks the pinned SHA-256 from the upstream release. Keep OUT private. Local builds without signing variables create a temporary preview key. GitHub Actions artifacts include `signing-status.txt`; a temporary preview APK cannot update one signed by a different run.
+The build checks the pinned SHA-256 from the upstream release. Keep OUT private. Local builds without signing variables create a temporary preview key. GitHub Actions now requires a persistent signing key and fails before building if either secret is missing. Its artifacts include `signing-status.txt`.
 
-For upgradeable GitHub builds, create a private PKCS12 signing key with alias `nasven`, keep a secure backup of the key and password, then set repository Actions secrets `NASVEN_ANDROID_KEYSTORE_BASE64` (base64 of the PKCS12 file) and `NASVEN_ANDROID_KEYSTORE_PASSWORD`. The workflow signs subsequent APKs with that key and assigns an increasing Android version code. Set both secrets before distributing the first upgradeable APK. Existing temporary-key APKs require one uninstall before installing the first persistently signed APK; back up projects first. Never commit the key or password.
+For upgradeable GitHub builds, create a private PKCS12 signing key with alias `nasven`, keep a secure backup of the key and password, then set repository Actions secrets `NASVEN_ANDROID_KEYSTORE_BASE64` (base64 of the PKCS12 file) and `NASVEN_ANDROID_KEYSTORE_PASSWORD`. The workflow validates the key, signs subsequent APKs with it, and assigns an increasing Android version code. Never rotate or delete this key: Android accepts an in-place update only when the package ID and signing certificate match and the version code increases. Existing temporary-key APKs require one uninstall before installing the first persistently signed APK; back up projects first. Never commit the key or password.
 
 Termux licenses are retained under share/doc and share/LICENSES. Review upstream licenses and corresponding source requirements before public distribution.
 
