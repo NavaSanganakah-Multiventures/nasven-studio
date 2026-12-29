@@ -4,7 +4,7 @@ import { voicePrompt } from '../lib/voice.js';
 
 export default function VoiceBar({ busy, input, setInput, submit, report, skills, agent }) {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const nativeSpeech = typeof window.NasvenAndroid?.startSpeech === 'function';
+  const nativeSpeech = navigator.userAgent.includes('NasvenAndroid/1');
   const synth = window.speechSynthesis;
   const draft = useRef(input);
   draft.current = input;
@@ -57,9 +57,14 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
     synth?.cancel();
   }, []);
   useEffect(() => {
-    const onNativeSpeech = e => nativeResult.current?.(e.detail || {});
-    window.addEventListener('nasven:native-speech', onNativeSpeech);
-    return () => window.removeEventListener('nasven:native-speech', onNativeSpeech);
+    const onNativeSpeech = e => {
+      if (e.origin && e.origin !== window.location.origin) return;
+      let message;
+      try { message = JSON.parse(e.data); } catch { return; }
+      if (message?.type === 'nasven:native-speech') nativeResult.current?.(message);
+    };
+    window.addEventListener('message', onNativeSpeech);
+    return () => window.removeEventListener('message', onNativeSpeech);
   }, []);
   useEffect(() => { if (busy) cancel(); }, [busy]);
   useEffect(() => {
@@ -85,7 +90,7 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
         else acceptText(String(text || '').trim());
       };
       listen(true);
-      try { window.NasvenAndroid.startSpeech(lang); }
+      try { window.location.href = `nasven-speech://start?lang=${encodeURIComponent(lang)}`; }
       catch { cancel(); show('Could not open Android speech input.'); }
       return;
     }

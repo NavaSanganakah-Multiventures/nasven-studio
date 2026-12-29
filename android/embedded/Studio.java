@@ -105,8 +105,8 @@ public final class Studio extends Activity {
         pending=false;
         browser=new WebView(this);
         WebSettings s=browser.getSettings();s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);
+        s.setUserAgentString(s.getUserAgentString()+" NasvenAndroid/1");
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);
-        browser.addJavascriptInterface(new VoiceBridge(),"NasvenAndroid");
         browser.setWebChromeClient(new WebChromeClient(){
             @Override public void onPermissionRequest(PermissionRequest request){
                 runOnUiThread(()->{
@@ -124,7 +124,13 @@ public final class Studio extends Activity {
         });
         browser.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){
-                String url=request.getUrl().toString();
+                Uri target=request.getUrl();
+                if(request.isForMainFrame()&&"nasven-speech".equals(target.getScheme())&&
+                   "start".equals(target.getHost())&&view==browser&&!Engine.endpoint.isEmpty()){
+                    startNativeSpeech(target.getQueryParameter("lang"));
+                    return true;
+                }
+                String url=target.toString();
                 if(url.startsWith(base+"/"))return false;
                 if(request.isForMainFrame()&&request.hasGesture()&&url.startsWith("https://")){
                     try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception ignored){}
@@ -142,15 +148,11 @@ public final class Studio extends Activity {
             else if(browser!=null){closeBrowser();Engine.output="Could not open private session.";}
         });
     }
-    public final class VoiceBridge {
-        @JavascriptInterface public void startSpeech(String language){
-            runOnUiThread(()->{
-                if(browser==null||Engine.endpoint.isEmpty()||nativeSpeechPending)return;
-                speechLanguage="en-IN".equals(language)?"en-IN":"hi-IN";
-                nativeSpeechPending=true;
-                requestMicrophone();
-            });
-        }
+    private void startNativeSpeech(String language){
+        if(browser==null||Engine.endpoint.isEmpty()||nativeSpeechPending)return;
+        speechLanguage="en-IN".equals(language)?"en-IN":"hi-IN";
+        nativeSpeechPending=true;
+        requestMicrophone();
     }
     private void requestMicrophone(){
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
@@ -207,9 +209,13 @@ public final class Studio extends Activity {
     }
     private void sendSpeechResult(String text,String error){
         if(browser==null||Engine.endpoint.isEmpty())return;
-        String script="window.dispatchEvent(new CustomEvent('nasven:native-speech',{detail:{text:"+
-            JSONObject.quote(text)+",error:"+JSONObject.quote(error)+"}}))";
-        browser.evaluateJavascript(script,null);
+        JSONObject message=new JSONObject();
+        try{
+            message.put("type","nasven:native-speech");
+            message.put("text",text);
+            message.put("error",error);
+            browser.postWebMessage(new WebMessage(message.toString()),Uri.parse(Engine.endpoint));
+        }catch(org.json.JSONException ignored){}
     }
     private void closeBrowser(){
         if(pendingWebMic!=null){pendingWebMic.deny();pendingWebMic=null;}
