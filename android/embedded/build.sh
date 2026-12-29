@@ -8,7 +8,11 @@ mkdir -p "$out"/{classes,res/drawable-nodpi,res/xml,assets,dex}
 cp ../build/icon.png "$out/res/drawable-nodpi/icon.png"
 cp network.xml "$out/res/xml/"
 cp embedded/AndroidManifest.xml "$out/AndroidManifest.xml"
-if [[ -n "${GITHUB_RUN_NUMBER:-}" ]]; then
+if [[ -n "${NASVEN_VERSION_CODE:-}" ]]; then
+  [[ "$NASVEN_VERSION_CODE" =~ ^[0-9]+$ ]] && (( NASVEN_VERSION_CODE > 3 && NASVEN_VERSION_CODE <= 2100000000 )) || { echo 'Invalid Android version code' >&2; exit 1; }
+  version_code=$NASVEN_VERSION_CODE
+  sed -i "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$version_code\"/" "$out/AndroidManifest.xml"
+elif [[ -n "${GITHUB_RUN_NUMBER:-}" ]]; then
   [[ "$GITHUB_RUN_NUMBER" =~ ^[0-9]+$ ]] || { echo 'Invalid Android build number' >&2; exit 1; }
   version_code=$((1000 + GITHUB_RUN_NUMBER))
   sed -i "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$version_code\"/" "$out/AndroidManifest.xml"
