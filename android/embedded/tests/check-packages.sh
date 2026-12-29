@@ -11,12 +11,29 @@ Architecture: all
 Maintainer: Studio <test@example.org>
 Description: Test relocation
 CONTROL
+cat > "$root/mock/DEBIAN/preinst" <<'SCRIPT'
+#!/bin/sh
+# /data/data/com.termux/files/usr/bin/sh
+exit 0
+SCRIPT
+chmod 755 "$root/mock/DEBIAN/preinst"
 bin="$root/mock/data/data/com.termux/files/usr/bin"
 printf 'abc\0/data/data/com.termux/files/usr/bin/bash\0' > "$bin/tool"
 chmod +x "$bin/tool"
 ln -s /data/data/com.termux/files/usr/bin/tool "$bin/link"
 chmod 755 "$root/mock/DEBIAN"
 dpkg-deb -b "$root/mock" "$root/tool.deb"
+export REAL_DPKG_DEB=$(command -v dpkg-deb)
+mkdir -p "$root/shims"
+cat > "$root/shims/dpkg-deb" <<'SHIM'
+#!/usr/bin/env bash
+"$REAL_DPKG_DEB" "$@"
+if [[ "${1:-}" == -R && -f "$3/DEBIAN/preinst" ]]; then
+  chmod 644 "$3/DEBIAN/preinst"
+fi
+SHIM
+chmod +x "$root/shims/dpkg-deb"
+export PATH="$root/shims:$PATH"
 cat > "$PREFIX/bin/dpkg" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
@@ -43,5 +60,8 @@ if sha256sum -c "$root/digest" >/dev/null 2>&1; then
   exit 1
 fi
 dpkg-deb -x "$root/tool.deb" "$root/prepared"
+dpkg-deb -e "$root/tool.deb" "$root/control"
+test -x "$root/control/preinst"
+! grep -q /data/data/com.termux "$root/control/preinst"
 test -x "$root/prepared/data/data/app.nasven/files/usr/bin/tool"
 test ! -e "$root/prepared/data/data/com.termux"
