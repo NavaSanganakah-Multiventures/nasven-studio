@@ -52,6 +52,11 @@ for arg in "$@"; do
             ln -sfn "/data/data/app.nasven/${target#/data/data/com.termux/}" "$link"
         fi
     done < <(find "$dir" -type l -print0)
+    # Text rewriting can replace a maintainer script with a 0644 file.
+    # dpkg-deb requires every executable control script to keep executable bits.
+    for script in preinst postinst prerm postrm config; do
+        if [[ -f "$dir/DEBIAN/$script" ]]; then chmod 755 "$dir/DEBIAN/$script"; fi
+    done
     dest="$tmp/${arg##*/}"
     dpkg-deb -Zgzip -z1 -b "$dir" "$dest" >&2
     if dpkg-deb --contents "$dest" | grep -F '/data/data/com.termux/'; then
