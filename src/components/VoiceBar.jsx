@@ -4,12 +4,14 @@ import { voicePrompt } from '../lib/voice.js';
 
 export default function VoiceBar({ busy, input, setInput, submit, report, skills, agent }) {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const nativeSpeech = navigator.userAgent.includes('NasvenAndroid/1');
   const synth = window.speechSynthesis;
   const draft = useRef(input);
   draft.current = input;
   const mic = useRef(null);
   const spoken = useRef(report);
   const activeSpeech = useRef(null);
+  const nativeResult = useRef(null);
   const [lang, language] = useState('hi-IN');
   const [skill, selectSkill] = useState('');
   const [auto, handsFree] = useState(false);
@@ -22,8 +24,15 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
   function cancel() {
     const current = mic.current;
     mic.current = null;
+    nativeResult.current = null;
     current?.abort();
     listen(false);
+  }
+  function acceptText(text) {
+    if (!text) return;
+    const prompt = voicePrompt(text, enabled.some(s => s.name === skill) ? skill : '');
+    if (auto && !input.trim() && !draft.current.trim() && submit(prompt) !== false) return;
+    setInput(old => [old.trim(), prompt].filter(Boolean).join(' '));
   }
   function play(text) {
     if (!synth || !text) return;
@@ -47,6 +56,16 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
     activeSpeech.current = null;
     synth?.cancel();
   }, []);
+  useEffect(() => {
+    const onNativeSpeech = e => {
+      if (e.origin && e.origin !== window.location.origin) return;
+      let message;
+      try { message = JSON.parse(e.data); } catch { return; }
+      if (message?.type === 'nasven:native-speech') nativeResult.current?.(message);
+    };
+    window.addEventListener('message', onNativeSpeech);
+    return () => window.removeEventListener('message', onNativeSpeech);
+  }, []);
   useEffect(() => { if (busy) cancel(); }, [busy]);
   useEffect(() => {
     if (report === spoken.current) return;
@@ -56,10 +75,25 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
 
   function start() {
     activeSpeech.current = null;
-    activeSpeech.current = null;
     synth?.cancel();
     speak(false);
     show('');
+    if (nativeSpeech) {
+      const r = { abort() {} };
+      mic.current = r;
+      nativeResult.current = ({ text, error }) => {
+        if (mic.current !== r) return;
+        cancel();
+        if (error && error !== 'cancelled') show(error === 'not-allowed'
+          ? 'Microphone denied. Tap Speak again or allow it in Android app settings.'
+          : 'Android speech input unavailable. Try keyboard dictation.');
+        else acceptText(String(text || '').trim());
+      };
+      listen(true);
+      try { window.location.href = `nasven-speech://start?lang=${encodeURIComponent(lang)}`; }
+      catch { cancel(); show('Could not open Android speech input.'); }
+      return;
+    }
     try {
       const r = new Recognition();
       mic.current = r;
@@ -70,10 +104,7 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
         if (mic.current !== r) return;
         const text = e.results[0][0].transcript.trim();
         cancel();
-        if (!text) return;
-        const prompt = voicePrompt(text, enabled.some(s => s.name === skill) ? skill : '');
-        if (auto && !input.trim() && !draft.current.trim() && submit(prompt) !== false) return;
-        setInput(old => [old.trim(), prompt].filter(Boolean).join(' '));
+        acceptText(text);
       };
       r.onerror = e => {
         if (mic.current === r) show('Microphone: ' + e.error + '. Check permissions or type instead.');
@@ -87,7 +118,7 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
     }
   }
   return <div className="voice-bar">
-    <button type="button" className="pill pill-btn" disabled={busy || !Recognition}
+    <button type="button" className="pill pill-btn" disabled={busy || (!Recognition && !nativeSpeech)}
       onClick={listening ? cancel : start} aria-pressed={listening}>
       {listening ? <Square size={13}/> : <Mic size={13}/>} {listening ? 'Cancel listening' : 'Speak'}
     </button>
@@ -97,12 +128,12 @@ export default function VoiceBar({ busy, input, setInput, submit, report, skills
     {enabled.length > 0 && agent === 'builtin' && <select className="pill pill-btn" aria-label="Voice skill" value={skill} disabled={listening} onChange={e => selectSkill(e.target.value)}>
       <option value="">Auto skill</option>{enabled.map(s => <option key={s.name} value={s.name}>@{s.name}</option>)}
     </select>}
-    {Recognition && <label><input type="checkbox" disabled={listening} checked={auto} onChange={e => { handsFree(e.target.checked); if (e.target.checked && synth) readBack(true); }}/> Auto-send</label>}
+    {(Recognition || nativeSpeech) && <label><input type="checkbox" disabled={listening} checked={auto} onChange={e => { handsFree(e.target.checked); if (e.target.checked && synth) readBack(true); }}/> Auto-send</label>}
     {synth && <label><input type="checkbox" checked={audio} onChange={e => { readBack(e.target.checked); if (e.target.checked) play(report?.text); else { synth.cancel(); speak(false); } }}/> Speak reports</label>}
     {synth && (speaking || report?.text) && <button type="button" className="pill pill-btn" disabled={listening}
       onClick={() => { if (speaking) { synth.cancel(); speak(false); } else play(report.text); }}>
       <Volume2 size={13}/> {speaking ? 'Stop audio' : 'Replay'}
     </button>}
-    <small role="status">{notice || (!Recognition ? 'Voice input unavailable in this browser.' : listening ? 'Listening…' : auto && !input.trim() ? 'Sends after a pause.' : 'Review before sending.')} {Recognition && 'Browser speech may use cloud services.'}</small>
+    <small role="status">{notice || (!(Recognition || nativeSpeech) ? 'Voice input unavailable in this browser.' : listening ? 'Listening…' : auto && !input.trim() ? 'Sends after a pause.' : 'Review before sending.')} {(Recognition || nativeSpeech) && 'Speech may use online services.'}</small>
   </div>;
 }

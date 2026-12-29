@@ -4,7 +4,9 @@ Install on a 64-bit ARM device running Android 8 or later in the primary profile
 
 This build uses the official [Termux bootstrap](https://github.com/termux/termux-packages/releases/tag/bootstrap-2026.12.27-r1%2Bapt.android-7) inside the application. It needs neither another Termux installation nor permission to send it commands. It does not share files with preview 1.x. Back up projects before uninstalling. External storage integration and migration from other apps are not included.
 
-The embedded Bash shell runs the server and its terminal commands. The built-in Demo agent can run `Use plugin_project_map`. Configure a tool-capable model for AI coding. Android WebView support for speech varies. Keyboard dictation is a fallback. No offline model is bundled.
+The embedded Bash shell runs the server and its terminal commands. The built-in Demo agent can run `Use plugin_project_map`. Configure a tool-capable model for AI coding. **Speak** uses the phone's Android speech recognizer and asks for microphone permission. If permission was permanently blocked, use the app settings prompt. Speech recognition may use an online service; keyboard dictation remains a fallback. No offline model is bundled.
+
+For Gemini, use **Test Model & Tools** in Settings after selecting a model. It fetches the key's live model list and sends a small generation request with the same tool declarations used in chat, which may consume API quota. Pick a model ID from the live list if the selected one is rejected. The test does not reveal the API key in its result.
 
 ### Compatibility
 

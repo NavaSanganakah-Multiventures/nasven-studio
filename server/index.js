@@ -45,6 +45,7 @@ import {
   getMcpStatuses,
 } from './mcpClient.js';
 import { getModes, saveModes } from './modes.js';
+import { callLLM } from './llm.js';
 import {
   fetchProviderModels,
   listProviderPresets,
@@ -78,6 +79,7 @@ import {
 } from './terminal.js';
 import {
   getWorkspaceGitDiff,
+  getAllAvailableTools,
   listWorkspaceFiles,
   readWorkspaceFileRaw,
   runShellInWorkspace,
@@ -465,6 +467,22 @@ app.post('/api/providers/:id/test', async (req, res) => {
       },
     };
     const result = await testProviderConnection(merged, req.params.id);
+    if(result.ok && req.params.id === 'gemini'){
+      try{
+        const tools=getAllAvailableTools({ includeSubagents: merged.enableSubagents !== false });
+        await callLLM({
+          settings: { ...merged, fallbackEnabled: false },
+          systemPrompt: 'Connection check. Reply OK without calling tools.',
+          messages: [{ role: 'user', content: 'OK?' }],
+          tools,
+          signal: AbortSignal.timeout(20000),
+        });
+        result.message=`Gemini model and ${tools.length} tool declarations verified.`;
+      }catch(err){
+        result.ok=false;
+        result.message=err.message;
+      }
+    }
     res.json(result);
   } catch (err) {
     res.status(500).json({ ok: false, message: err.message });

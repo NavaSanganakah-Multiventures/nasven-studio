@@ -65,6 +65,55 @@ describe('Customization frontmatter & providers', () => {
     assert.equal(getProviderPreset('ollama').protocol, 'ollama');
   });
 
+  it('tests the selected Gemini model with the same tool declarations used by chat', async () => {
+    const originalFetch = globalThis.fetch;
+    const calls = [];
+    try {
+      globalThis.fetch = (url, options) => {
+        if (String(url).startsWith(baseUrl)) return originalFetch(url, options);
+        calls.push({ url: String(url), options });
+        if (String(url).endsWith('/models?key=fixture')) return Promise.resolve(new Response(JSON.stringify({
+          models: [{ name: 'models/test-model', supportedGenerationMethods: ['generateContent'] }],
+        })));
+        const body = JSON.parse(options.body);
+        assert.ok(body.tools[0].functionDeclarations.length > 5);
+        assert.ok(body.tools[0].functionDeclarations.every(t => t.parameters.type === 'object'));
+        return Promise.resolve(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] })));
+      };
+      const response = await originalFetch(`${baseUrl}/api/providers/gemini/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'test-model', apiKey: 'fixture' }),
+      });
+      const result = await response.json();
+      assert.equal(result.ok, true);
+      assert.match(result.message, /tool declarations verified/);
+      assert.equal(calls.length, 2);
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  it('reports a safe Gemini model test failure instead of a false connection success', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (url, options) => {
+        if (String(url).startsWith(baseUrl)) return originalFetch(url, options);
+        if (String(url).includes(':generateContent')) return Promise.resolve(new Response(JSON.stringify({
+          error: { code: 400, message: 'Unknown name "minLength" in tool schema; private fixture' },
+        }), { status: 400 }));
+        return Promise.resolve(new Response(JSON.stringify({ models: [
+          { name: 'models/test-model', supportedGenerationMethods: ['generateContent'] },
+        ] })));
+      };
+      const response = await originalFetch(`${baseUrl}/api/providers/gemini/test`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'test-model', apiKey: 'fixture' }),
+      });
+      const result = await response.json();
+      assert.equal(result.ok, false);
+      assert.match(result.message, /Tool declaration rejected/);
+      assert.doesNotMatch(result.message, /private fixture/);
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
   it('enforces read-only modes (plan, review, ask)', async () => {
     assert.ok(getModes().length >= 5);
     assert.equal(getMode('plan').readOnly, true);
